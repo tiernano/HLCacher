@@ -52,4 +52,20 @@ public class ParsingTests
             ForwardProxyMiddleware.CacheKeyFor(new Uri("http://Example.COM:80/a?b=1")),
             ForwardProxyMiddleware.CacheKeyFor(new Uri("http://example.com/a?b=1#frag")));
     }
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST.", true)]
+    [InlineData("app.localhost", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("127.1.2.3", true)]
+    [InlineData("[::1]", true)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("192.168.1.10", false)]
+    [InlineData("example.com", false)]
+    [InlineData("localhost.example.com", false)]
+    public void Loopback_targets_are_detected(string host, bool expected)
+    {
+        Assert.Equal(expected, ProxyTargets.IsLoopback(host));
+    }
 }

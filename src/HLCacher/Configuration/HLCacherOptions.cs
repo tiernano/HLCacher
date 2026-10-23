@@ -21,6 +21,12 @@ public sealed class HLCacherOptions
 
     public bool AllowConnect { get; set; } = true;
 
+    /// <summary>
+    /// Whether proxied requests may target localhost. Off by default: inside the container localhost is the
+    /// container itself, not the client, so such requests can only fail (or reach HLCacher's own ports).
+    /// </summary>
+    public bool AllowLoopbackTargets { get; set; }
+
     /// <summary>Ports CONNECT may tunnel to. Empty means 443 only.</summary>
     public int[] ConnectPorts { get; set; } = [];
 

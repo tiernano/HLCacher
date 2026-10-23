@@ -29,12 +29,26 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__MaxObjectSizeMb` [20480] | Larger objects are passed through uncached |
 | `HLCacher__LogRetentionDays` [30] | Request log retention |
 | `HLCacher__AllowConnect` [true], `HLCacher__ConnectPorts__0` [443] | HTTPS tunnelling |
+| `HLCacher__AllowLoopbackTargets` [false] | Allow proxying to `localhost`/`127.0.0.1` (only useful for local testing) |
 | `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
 | `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
 
 ## Point clients at it
 
 Replace `hlcacher` with the host running the container.
+
+When you set a system-wide proxy (macOS/Windows settings, `http_proxy`
+variables), keep `localhost, 127.0.0.1, ::1` in the bypass list (`no_proxy`).
+Inside the container, localhost is HLCacher itself, so requests for your
+machine's local services can't work through it; HLCacher answers them with a
+502 explaining this.
+
+If HLCacher runs on the same machine whose system proxy points at it
+(Docker Desktop or OrbStack on a laptop), turn off the container runtime's
+own proxy setting (OrbStack: Settings → Network → Proxy; Docker Desktop:
+Settings → Resources → Proxies → manual, empty). Otherwise the runtime sends
+HLCacher's upstream traffic back into HLCacher and every connection is
+refused.
 
 **apt** (`/etc/apt/apt.conf.d/01proxy`):
 
