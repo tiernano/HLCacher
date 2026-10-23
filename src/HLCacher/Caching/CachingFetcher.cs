@@ -180,23 +180,25 @@ public sealed class CachingFetcher
         using var _ = response;
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
-            var ttl = request.Rule.Mode == CacheMode.Standard ? CachePolicy.ShortTtl : request.Rule.Ttl;
+            // A 304 carries the object's current cache headers; without any, keep revalidating every few minutes.
+            var ttl = CachePolicy.HeaderFreshness(request.Rule, response, _time.GetUtcNow()) ?? CachePolicy.ShortTtl;
             await _store.RefreshAsync(entry.Key, ttl);
             return await ServeEntryAsync(context, request, entry, CacheResults.Revalidated, started);
         }
 
-        if (response.StatusCode == HttpStatusCode.OK)
+        if ((int)response.StatusCode >= 500)
         {
-            using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
-            {
-                await StoreAndServeAsync(context, request, response, started);
-            }
-
-            return true;
+            _logger.LogInformation("Serving stale {Url}: upstream answered {Status}", request.Url, (int)response.StatusCode);
+            return await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
         }
 
-        // Anything else (an upstream error, say): fall back to the normal miss path.
-        return false;
+        // A new copy, or an answer like 404 that is passed on as it is (not stored) rather than asked for again.
+        using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
+        {
+            await StoreAndServeAsync(context, request, response, started);
+        }
+
+        return true;
     }
 
     /// <summary>Serves a cached copy; false (with nothing written) if its blob can't be opened, so the caller fetches instead.</summary>
