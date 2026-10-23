@@ -19,7 +19,7 @@
       <h2>Proxy auto-config</h2>
       <p class="help">Point a browser or OS at this URL ("Automatic proxy configuration") and it sends everything through HLCacher except the destinations below, which it reaches directly.</p>
       <dl class="kv">
-        <dt>PAC URL</dt><dd><code id="pac-url">–</code> <button class="link" data-copy="pac-url">Copy</button></dd>
+        <dt>PAC URL</dt><dd><code id="pac-url">–</code> <button class="link" data-copy="pac-url">Copy</button><div class="muted">Sends http:// and https:// through HLCacher. HTTPS is tunnelled, and cached only for devices with TLS interception on (a profile port via <code>?mode=all</code> or <code>?mode=allowlist</code>, or the Devices page).</div></dd>
         <dt>WPAD</dt><dd><code id="wpad-url">–</code> <span class="muted">for auto-discovery: serve this as http://wpad/wpad.dat</span></dd>
         <dt>Proxy</dt><dd><code id="proxy-address">–</code></dd>
         <dt>no_proxy</dt><dd><code id="no-proxy" class="wrap">–</code> <button class="link" data-copy="no-proxy">Copy</button><div class="muted">For apt, curl, Docker and other tools that use http_proxy instead of a PAC file.</div></dd>
