@@ -16,6 +16,19 @@ jobs:
       - run: dotnet build --configuration Release
       - run: dotnet test --configuration Release --no-build
 
+  s3:
+    # The S3 storage backend against a real single-node Garage.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: tests/garage/run-garage.sh >> garage.env
+      - run: |
+          set -a; . <(sed 's/^export //' garage.env); set +a
+          dotnet test --configuration Release --filter FullyQualifiedName~S3BlobStoreTests
+
   docker:
     runs-on: ubuntu-latest
     steps:

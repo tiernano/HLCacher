@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLCacher · Settings</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>HLCacher</h1>
+      <nav><a href="/">Dashboard</a><a href="/devices.html">Devices &amp; TLS</a><a href="/certificates.html">Certificates</a><a href="/bypass.html">Proxy bypass</a><a href="/settings.html" aria-current="page">Settings</a></nav>
+    </div>
+  </header>
+
+  <main class="narrow">
+    <form id="settings" class="settings" autocomplete="off" novalidate>
+      <section class="card">
+        <h2>Cache limits</h2>
+        <div class="usage">
+          <div class="meter" aria-hidden="true"><span id="meter-fill"></span></div>
+          <p class="muted" id="usage">–</p>
+        </div>
+
+        <div class="field">
+          <label for="cache-size">Max cache size</label>
+          <div class="size-input">
+            <input id="cache-size" type="number" min="1" step="any" required>
+            <select id="cache-unit" aria-label="Max cache size unit"><option>MB</option><option selected>GB</option><option>TB</option></select>
+          </div>
+          <p class="help">When the cache grows past this, the least recently used files are deleted until it is back under 90%.</p>
+        </div>
+
+        <div class="field">
+          <label for="object-size">Max file size</label>
+          <div class="size-input">
+            <input id="object-size" type="number" min="1" step="any" required>
+            <select id="object-unit" aria-label="Max file size unit"><option>MB</option><option selected>GB</option><option>TB</option></select>
+          </div>
+          <p class="help">Larger downloads still go through the proxy, they just aren't kept. Docker layers and Windows feature updates can be several GB each.</p>
+          <p class="warn" id="object-warn" hidden>This is bigger than the whole cache, so the cache size is the real limit.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Storage</h2>
+        <fieldset class="choices">
+          <legend class="sr-only">Storage backend</legend>
+          <label class="choice">
+            <input type="radio" name="backend" value="local">
+            <span><strong>Local disk</strong><span class="muted" id="local-desc">The cache folder in the data volume.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="backend" value="s3">
+            <span><strong>S3-compatible bucket</strong><span class="muted">Garage, MinIO or any S3 API, e.g. on a NAS. Large files upload in parts while they download, and range requests read only the bytes asked for.</span></span>
+          </label>
+        </fieldset>
+
+        <div id="s3-fields" hidden>
+          <div class="field-grid">
+            <div class="field wide">
+              <label for="s3-endpoint">Endpoint</label>
+              <input id="s3-endpoint" placeholder="http://garage:3900" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="s3-bucket">Bucket</label>
+              <input id="s3-bucket" placeholder="hlcacher" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="s3-region">Region</label>
+              <input id="s3-region" placeholder="us-east-1" spellcheck="false">
+              <p class="help">Garage's default is <code>garage</code>.</p>
+            </div>
+            <div class="field">
+              <label for="s3-access">Access key</label>
+              <input id="s3-access" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="s3-secret">Secret key</label>
+              <input id="s3-secret" type="password" autocomplete="new-password">
+            </div>
+            <div class="field">
+              <label for="s3-prefix">Key prefix</label>
+              <input id="s3-prefix" placeholder="hlcacher" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="s3-part">Upload part size (MB)</label>
+              <input id="s3-part" type="number" min="5" max="1024" step="1">
+              <p class="help">Each download being cached holds up to two parts in memory.</p>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="s3-path-style"><span>Path-style URLs (<code>endpoint/bucket/key</code>), needed by Garage and MinIO by default</span></label>
+          <div class="row">
+            <button type="button" class="secondary" id="test">Test connection</button>
+            <span id="test-result" class="muted" role="status"></span>
+          </div>
+        </div>
+
+        <p class="warn" id="storage-warn" hidden>Changing storage empties the cache. Files in the old storage are deleted in the background.</p>
+      </section>
+
+      <div class="actions">
+        <button type="submit" class="primary" id="save">Save</button>
+        <span id="status" class="muted" role="status"></span>
+        <span class="spacer"></span>
+        <button type="button" class="link" id="reset">Reset to config file defaults</button>
+      </div>
+      <p class="error" id="error" hidden></p>
+      <p class="help" id="override-help" hidden>Saved settings override <code>HLCacher__MaxCacheSizeMb</code>, <code>HLCacher__MaxObjectSizeMb</code> and <code>HLCacher__Storage__*</code> from the config file or environment until you reset them.</p>
+    </form>
+  </main>
+
+  <script src="settings.js"></script>
+</body>
+</html>

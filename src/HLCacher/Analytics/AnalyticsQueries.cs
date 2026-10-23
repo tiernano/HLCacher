@@ -14,7 +14,9 @@ public sealed record Summary(
     long BytesFromCache,
     long BytesFromUpstream,
     long CacheEntries,
-    long CacheBytes);
+    long CacheBytes,
+    long CacheLimitBytes,
+    string Storage);
 
 public sealed record TimeBucket(DateTimeOffset Start, long Requests, long Hits, long BytesFromCache, long BytesFromUpstream);
 
@@ -27,12 +29,14 @@ public sealed class AnalyticsQueries
 
     private readonly Database _db;
     private readonly CacheStore _store;
+    private readonly CacheSettingsStore _settings;
     private readonly TimeProvider _time;
 
-    public AnalyticsQueries(Database db, CacheStore store, TimeProvider time)
+    public AnalyticsQueries(Database db, CacheStore store, CacheSettingsStore settings, TimeProvider time)
     {
         _db = db;
         _store = store;
+        _settings = settings;
         _time = time;
     }
 
@@ -64,7 +68,9 @@ public sealed class AnalyticsQueries
             fromCache,
             fromUpstream,
             entries,
-            bytes);
+            bytes,
+            _settings.Current.MaxCacheSizeBytes,
+            _store.Blobs.Kind);
     }
 
     public async Task<IReadOnlyList<TimeBucket>> GetTimeSeriesAsync(int hours, CancellationToken ct)

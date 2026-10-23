@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using HLCacher.Caching.Blobs;
 using HLCacher.Storage;
 
 namespace HLCacher.Caching;
@@ -8,7 +9,7 @@ namespace HLCacher.Caching;
 public sealed record CacheEntry(
     string Key,
     string Url,
-    string BlobPath,
+    string BlobName,
     long Size,
     string? ContentType,
     string? ETag,
@@ -26,33 +27,28 @@ public sealed record CacheEntry(
 }
 
 /// <summary>
-/// Cached bodies live as files under the cache folder; their metadata lives in SQLite.
-/// Bodies are written to a temp file first and moved into place on commit.
+/// Cached bodies live in a blob store (local folder or S3 bucket); their metadata lives in SQLite.
+/// The blob store can be swapped at runtime from the dashboard, which empties the cache.
 /// </summary>
 public sealed class CacheStore
 {
     private readonly Database _db;
-    private readonly string _root;
-    private readonly string _tmp;
     private readonly TimeProvider _time;
+    private readonly EvictionTrigger? _eviction;
+    private volatile IBlobStore _blobs;
 
-    public CacheStore(Database db, string cachePath, TimeProvider time)
+    public CacheStore(Database db, IBlobStore blobs, TimeProvider time, EvictionTrigger? eviction = null)
     {
         _db = db;
-        _root = cachePath;
-        _tmp = Path.Combine(cachePath, "tmp");
+        _blobs = blobs;
         _time = time;
-        Directory.CreateDirectory(_tmp);
+        _eviction = eviction;
     }
 
-    /// <summary>Removes temp files left behind by a previous run.</summary>
-    public void CleanTemp()
-    {
-        foreach (var file in Directory.EnumerateFiles(_tmp))
-        {
-            File.Delete(file);
-        }
-    }
+    public IBlobStore Blobs => _blobs;
+
+    /// <summary>Removes leftovers of writes interrupted by a previous run.</summary>
+    public Task CleanupAsync(CancellationToken ct = default) => _blobs.CleanupAsync(ct);
 
     public async Task<CacheEntry?> GetAsync(string key, CancellationToken ct = default)
     {
@@ -71,7 +67,7 @@ public sealed class CacheStore
         }
 
         var entry = ReadEntry(reader);
-        if (File.Exists(entry.BlobPath))
+        if (await _blobs.ExistsAsync(entry.BlobName, ct))
         {
             return entry;
         }
@@ -83,11 +79,15 @@ public sealed class CacheStore
 
     public CacheWriter BeginWrite(string key)
     {
-        var tempPath = Path.Combine(_tmp, $"{Guid.NewGuid():N}.part");
-        return new CacheWriter(key, tempPath);
+        var blobs = _blobs;
+        return new CacheWriter(key, blobs, blobs.BeginWrite(BlobNameFor(key)));
     }
 
-    public async Task<CacheEntry> CommitAsync(
+    /// <summary>
+    /// Publishes a written body and indexes it. Returns null, discarding the body, when the blob store was
+    /// switched while it was being written.
+    /// </summary>
+    public async Task<CacheEntry?> CommitAsync(
         CacheWriter writer,
         string url,
         IReadOnlyDictionary<string, string[]> headers,
@@ -95,19 +95,20 @@ public sealed class CacheStore
         TimeSpan ttl,
         CancellationToken ct = default)
     {
-        await writer.Stream.FlushAsync(ct);
-        var size = writer.Stream.Length;
-        await writer.Stream.DisposeAsync();
+        if (!ReferenceEquals(writer.Store, _blobs))
+        {
+            return null;
+        }
 
-        var blobPath = BlobPathFor(writer.Key);
-        Directory.CreateDirectory(Path.GetDirectoryName(blobPath)!);
-        File.Move(writer.TempPath, blobPath, overwrite: true);
+        await writer.Blob.CommitAsync(ct);
+        var size = writer.Length;
+        var blobName = writer.Blob.Name;
 
         var now = _time.GetUtcNow();
         var entry = new CacheEntry(
             writer.Key,
             url,
-            blobPath,
+            blobName,
             size,
             Header(headers, "Content-Type"),
             Header(headers, "ETag"),
@@ -133,7 +134,7 @@ public sealed class CacheStore
             """;
         command.With("$key", entry.Key)
             .With("$url", entry.Url)
-            .With("$blob", Path.GetRelativePath(_root, blobPath))
+            .With("$blob", blobName)
             .With("$size", entry.Size)
             .With("$ct", entry.ContentType)
             .With("$etag", entry.ETag)
@@ -144,6 +145,7 @@ public sealed class CacheStore
             .With("$expires", Database.ToUnixMs(entry.ExpiresAt))
             .With("$access", Database.ToUnixMs(now));
         await command.ExecuteNonQueryAsync(ct);
+        _eviction?.Request();
         return entry;
     }
 
@@ -172,12 +174,46 @@ public sealed class CacheStore
 
     public async Task RemoveAsync(string key, CancellationToken ct = default)
     {
+        // Blob first: if the store can't be reached the entry stays indexed and eviction retries it later,
+        // rather than leaving an orphaned object behind.
+        await _blobs.DeleteAsync(BlobNameFor(key), ct);
+
         await using var connection = _db.Open();
         await using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM cache_entries WHERE key = $key";
         command.With("$key", key);
         await command.ExecuteNonQueryAsync(ct);
-        File.Delete(BlobPathFor(key));
+    }
+
+    /// <summary>
+    /// Points the cache at a different blob store. The index is emptied, since its entries refer to blobs in the
+    /// old store; returns the old store and the blobs it still holds so the caller can delete them.
+    /// </summary>
+    public async Task<(IBlobStore Old, IReadOnlyList<string> Orphans)> SwitchBlobStoreAsync(IBlobStore next, CancellationToken ct = default)
+    {
+        var orphans = new List<string>();
+        await using var connection = _db.Open();
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var select = connection.CreateCommand())
+        {
+            select.CommandText = "SELECT blob FROM cache_entries";
+            await using var reader = await select.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                orphans.Add(reader.GetString(0));
+            }
+        }
+
+        await using (var delete = connection.CreateCommand())
+        {
+            delete.CommandText = "DELETE FROM cache_entries";
+            await delete.ExecuteNonQueryAsync(ct);
+        }
+
+        var old = _blobs;
+        _blobs = next;
+        await transaction.CommitAsync(ct);
+        return (old, orphans);
     }
 
     public async Task<(long Entries, long Bytes)> GetTotalsAsync(CancellationToken ct = default)
@@ -257,16 +293,17 @@ public sealed class CacheStore
         return entries;
     }
 
-    public string BlobPathFor(string key)
+    /// <summary>Where a key's body is stored, relative to the blob store root: ab/cd/abcd....</summary>
+    public static string BlobNameFor(string key)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        return Path.Combine(_root, hash[..2], hash[2..4], hash);
+        return $"{hash[..2]}/{hash[2..4]}/{hash}";
     }
 
-    private CacheEntry ReadEntry(Microsoft.Data.Sqlite.SqliteDataReader reader) => new(
+    private static CacheEntry ReadEntry(Microsoft.Data.Sqlite.SqliteDataReader reader) => new(
         reader.GetString(0),
         reader.GetString(1),
-        Path.Combine(_root, reader.GetString(2)),
+        reader.GetString(2).Replace('\\', '/'),
         reader.GetInt64(3),
         reader.GetNullableString(4),
         reader.GetNullableString(5),
@@ -285,25 +322,24 @@ public sealed class CacheStore
 /// <summary>A body being written to the cache. Dispose without committing to discard it.</summary>
 public sealed class CacheWriter : IAsyncDisposable
 {
-    public CacheWriter(string key, string tempPath)
+    internal CacheWriter(string key, IBlobStore store, BlobWriter blob)
     {
         Key = key;
-        TempPath = tempPath;
-        Stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        Store = store;
+        Blob = blob;
     }
 
     public string Key { get; }
 
-    public string TempPath { get; }
+    /// <summary>The blob store this body is being written to.</summary>
+    public IBlobStore Store { get; }
 
-    public FileStream Stream { get; }
+    public BlobWriter Blob { get; }
 
-    public async ValueTask DisposeAsync()
-    {
-        await Stream.DisposeAsync();
-        if (File.Exists(TempPath))
-        {
-            File.Delete(TempPath);
-        }
-    }
+    public Stream Stream => Blob.Stream;
+
+    /// <summary>Bytes written so far.</summary>
+    public long Length => Blob.Length;
+
+    public ValueTask DisposeAsync() => Blob.DisposeAsync();
 }

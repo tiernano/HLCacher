@@ -27,11 +27,38 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__ProxyPort` [3128] / `HLCacher__WebPort` [8080] | Listening ports |
 | `HLCacher__MaxCacheSizeMb` [102400] | LRU eviction kicks in above this |
 | `HLCacher__MaxObjectSizeMb` [20480] | Larger objects are passed through uncached |
+| `HLCacher__Storage__Backend` [local] | `local` (the `/data` volume) or `s3` |
+| `HLCacher__Storage__S3__Endpoint`, `__Bucket`, `__Region` [us-east-1], `__AccessKey`, `__SecretKey`, `__Prefix` [hlcacher], `__PartSizeMb` [16], `__ForcePathStyle` [true] | S3-compatible bucket for `s3` storage |
 | `HLCacher__LogRetentionDays` [30] | Request log retention |
 | `HLCacher__AllowConnect` [true], `HLCacher__ConnectPorts__0` [443] | HTTPS tunnelling |
 | `HLCacher__AllowLoopbackTargets` [false] | Allow proxying to `localhost`/`127.0.0.1` (only useful for local testing) |
 | `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
 | `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
+
+The cache size, max file size and storage backend can also be changed at
+runtime on the dashboard's **Settings** page. Saved settings are kept in the
+database and override the variables above until you press "Reset to config
+file defaults".
+
+### Storage backends
+
+Local disk is the default and the fastest option for a single box: the
+kernel's page cache already keeps hot files in RAM.
+
+An S3-compatible bucket ([Garage](https://garagehq.deuxfleurs.fr/),
+[MinIO](https://min.io/), AWS) is useful when the cache should live on a NAS
+or a bigger disk than the HLCacher host has. Bodies are streamed into the
+bucket as a multipart upload while they download (each in-progress download
+holds up to two parts in memory), only appear once complete, and range
+requests read just the bytes asked for. The SQLite index and request log stay
+in `/data`.
+
+For Garage, create a bucket and key and allow the key on the bucket, then use
+region `garage` (Garage's default `s3_region`) and keep path-style URLs on.
+
+Switching backend empties the cache; objects in the old storage are deleted
+in the background. If the bucket goes away, downloads keep working, they just
+aren't cached.
 
 ## Point clients at it
 
