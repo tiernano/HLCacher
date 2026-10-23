@@ -64,9 +64,6 @@ jobs:
       - name: Container logs
         if: failure()
         run: docker logs hlcacher
-      # The arm64 image's one RUN step (creating /data) needs emulation; dotnet itself is cross-compiled.
-      - uses: docker/setup-qemu-action@v3
-        if: github.event_name == 'push'
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with:
