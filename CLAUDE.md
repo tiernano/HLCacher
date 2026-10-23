@@ -82,6 +82,15 @@ proxy (or the PAC file) at it. Three gotchas:
 - Docker NAT makes every client look like one IP, so devices are told apart
   by proxy username (`http://name@host:3128`) or profile ports, not by IP.
 
+**Debugging a live report** (e.g. "HTTPS isn't being intercepted"): check
+what the Mac actually uses (`scutil --proxy`; a bare `/proxy.pac` hands out
+3128, `?mode=all` hands out the profile port), then the running container:
+`docker logs hlcacher`, `curl localhost:8080/api/devices` (effective mode,
+mode source, `caState`) and `curl 'localhost:8080/api/requests?limit=20'`
+(`source` `tunnel` vs `intercept`). For the reason behind each decision, run
+with `Logging__LogLevel__HLCacher=Debug`: it logs every request and every
+CONNECT's mode, mode source and intercept/tunnel reason.
+
 ### In a cloud container
 
 No dotnet by default. `apt-get install -y dotnet-sdk-10.0` works (the

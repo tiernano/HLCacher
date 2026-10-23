@@ -12,6 +12,7 @@ services:
       - hlcacher-data:/data
     environment:
       HLCacher__MaxCacheSizeMb: "102400"
+      # Logging__LogLevel__HLCacher: "Debug" # every request and HTTPS decision in `docker logs hlcacher`
       # HLCacher__Registry__Username: ""
       # HLCacher__Registry__Password: ""
       # HLCacher__GitHub__Token: ""

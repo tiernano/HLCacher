@@ -230,7 +230,8 @@ public sealed class ConnectTunnel
             {
                 clientHello = await TlsInterceptor.PeekClientHelloAsync(connection.Transport.Input, connection.ConnectionClosed);
                 var reason = _interceptor.ReasonToTunnel(host, clientHello.ClientHello, device);
-                _logger.LogDebug("CONNECT {Host}:{Port} from {Device}: {Decision}", host, port, device.Id, reason ?? "intercept");
+                _logger.LogDebug("CONNECT {Host}:{Port} from {Device} (mode {Mode} from {ModeSource}): {Decision}",
+                    host, port, device.Id, device.Mode, device.ModeSource, reason ?? "intercept");
                 if (reason is null)
                 {
                     var serverName = clientHello.ClientHello?.ServerName ?? host;
@@ -250,6 +251,11 @@ public sealed class ConnectTunnel
                         return;
                     }
                 }
+            }
+            else
+            {
+                _logger.LogDebug("CONNECT {Host}:{Port} from {Device} (mode {Mode} from {ModeSource}): tunnel, interception off",
+                    host, port, device.Id, device.Mode, device.ModeSource);
             }
 
             await PumpTunnelAsync(connection, upstream, clientHello, clientIp, device, host, port, started);
