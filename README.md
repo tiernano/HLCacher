@@ -43,6 +43,13 @@ Inside the container, localhost is HLCacher itself, so requests for your
 machine's local services can't work through it; HLCacher answers them with a
 502 explaining this.
 
+If HLCacher runs on the same machine whose system proxy points at it
+(Docker Desktop or OrbStack on a laptop), turn off the container runtime's
+own proxy setting (OrbStack: Settings → Network → Proxy; Docker Desktop:
+Settings → Resources → Proxies → manual, empty). Otherwise the runtime sends
+HLCacher's upstream traffic back into HLCacher and every connection is
+refused.
+
 **apt** (`/etc/apt/apt.conf.d/01proxy`):
 
 ```
