@@ -44,6 +44,19 @@ public sealed class Database
             content_type   TEXT
         );
         CREATE INDEX IF NOT EXISTS ix_requests_ts ON requests (ts);
+
+        CREATE TABLE IF NOT EXISTS bypass_entries (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern    TEXT NOT NULL UNIQUE,
+            kind       TEXT NOT NULL,
+            note       TEXT,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
         """;
 
     private readonly string _connectionString;

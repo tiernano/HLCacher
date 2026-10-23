@@ -136,3 +136,49 @@ td.wide { max-width: 0; width: 100%; }
 .badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-secondary); }
 .badge.HIT, .badge.REVALIDATED, .badge.STALE { border-color: var(--series-hit); }
 .badge.MISS { border-color: var(--series-miss); }
+
+.brand { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+nav { display: flex; gap: 4px; }
+nav a { color: var(--text-secondary); text-decoration: none; padding: 4px 10px; border-radius: 6px; }
+nav a:hover { color: var(--text-primary); }
+nav a[aria-current="page"] { color: var(--text-primary); background: var(--grid); }
+
+main.narrow { max-width: 880px; }
+.help, .muted { color: var(--text-muted); }
+.help { margin: 0 0 12px; font-size: 13px; }
+.card .help:last-child { margin: 12px 0 0; }
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+code.wrap { word-break: break-all; }
+
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.kv dt { color: var(--text-secondary); }
+.kv dd { margin: 0; min-width: 0; }
+
+button.link { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; font-size: 13px; padding: 0 4px; }
+button.link.danger { color: var(--series-miss); }
+button.primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 6px 14px; font: inherit; cursor: pointer; }
+
+.add-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.add-form input {
+  flex: 1 1 200px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-0);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+}
+.add-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+.presets { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.chip { border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 999px; padding: 2px 10px; font: inherit; cursor: pointer; }
+.chip:hover { color: var(--text-primary); border-color: var(--text-muted); }
+
+.error { color: var(--series-miss); margin: 0 0 12px; font-size: 13px; }
+
+@media (max-width: 560px) {
+  .kv { grid-template-columns: 1fr; }
+  .kv dt { margin-top: 6px; }
+  #entries th:nth-child(2), #entries td:nth-child(2) { display: none; }
+}

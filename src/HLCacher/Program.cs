@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using HLCacher.Analytics;
 using HLCacher.Caching;
 using HLCacher.Configuration;
+using HLCacher.Pac;
 using HLCacher.Proxy;
 using HLCacher.Storage;
 using HLCacher.Upstreams;
@@ -47,6 +48,7 @@ builder.Services.AddSingleton<CachingFetcher>();
 builder.Services.AddSingleton<AnalyticsQueries>();
 builder.Services.AddSingleton<ConnectTunnel>();
 builder.Services.AddSingleton<RegistryClient>();
+builder.Services.AddSingleton<BypassStore>();
 
 // The forward proxy relays redirects to the client; pull-through clients follow them so the final
 // object is cached under the original URL. No client decompresses: bytes are stored and served as sent.
@@ -71,6 +73,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 app.MapDashboardApi();
 app.MapRegistryMirror();
 app.MapGitHubMirror();
+app.MapPac();
 
 app.Logger.LogInformation(
     "HLCacher proxy on :{ProxyPort}, web on :{WebPort}, data in {DataPath}",
