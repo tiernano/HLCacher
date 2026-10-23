@@ -35,6 +35,8 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__AllowLoopbackTargets` [false] | Allow proxying to `localhost`/`127.0.0.1` (only useful for local testing) |
 | `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
 | `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
+| `HLCacher__Apt__Upstreams__ubuntu` (or `__debian`, `__ubuntu-ports`) | Preferred apt mirror, e.g. `http://ie.archive.ubuntu.com/ubuntu`; see [apt](#point-clients-at-it) |
+| `HLCacher__Apt__Mirrors__ubuntu__0` | Extra (non-official) mirrors of an archive, as base URLs |
 
 The cache size, max file size and storage backend can also be changed at
 runtime on the dashboard's **Settings** page. Saved settings are kept in the
@@ -104,6 +106,17 @@ refused.
 ```
 Acquire::http::Proxy "http://hlcacher:3128";
 ```
+
+Machines don't need to agree on a mirror. A package or `by-hash` index
+fetched from any official Ubuntu or Debian mirror (`archive.ubuntu.com`,
+`gb.archive.ubuntu.com`, `security.ubuntu.com`, `deb.debian.org`,
+`ftp.uk.debian.org`, ...) is cached once and served to every machine,
+whichever mirror it names. Add other mirrors with
+`HLCacher__Apt__Mirrors__ubuntu__0=http://mirror.example/pub/ubuntu`. To fetch
+from one fast mirror whatever the clients say, set
+`HLCacher__Apt__Upstreams__ubuntu=http://ie.archive.ubuntu.com/ubuntu`: the
+index files are then shared too. `security.*` hosts are never redirected,
+since mirrors get security fixes later.
 
 `http://` sources are cached. `https://` sources need their own line, and
 are cached only if HLCacher decrypts them (see TLS interception below);

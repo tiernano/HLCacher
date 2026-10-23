@@ -38,6 +38,8 @@ public sealed class HLCacherOptions
 
     public GitHubOptions GitHub { get; set; } = new();
 
+    public AptOptions Apt { get; set; } = new();
+
     public PacOptions Pac { get; set; } = new();
 
     /// <summary>Default storage backend. Once saved from the dashboard, the saved settings win.</summary>
@@ -61,6 +63,18 @@ public sealed class RegistryOptions
     public string? Username { get; set; }
 
     public string? Password { get; set; }
+}
+
+public sealed class AptOptions
+{
+    /// <summary>
+    /// Preferred mirror per archive (ubuntu, ubuntu-ports, debian, debian-security), as a base URL such as
+    /// "http://ie.archive.ubuntu.com/ubuntu". Requests to any known mirror of that archive are fetched from it.
+    /// </summary>
+    public Dictionary<string, string> Upstreams { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Mirrors beyond the official ones, per archive, as base URLs ("http://mirror.example/pub/ubuntu").</summary>
+    public Dictionary<string, string[]> Mirrors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class GitHubOptions

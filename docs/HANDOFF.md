@@ -34,9 +34,9 @@ build are in [CLAUDE.md](../CLAUDE.md).
 3. **Hardening (PLAN.md phase 2).** Integration tests against a fake
    upstream, client IP allow-list on the proxy port, cache purge UI,
    structured logs. Dashboard auth is deliberately deferred.
-4. **Depth (PLAN.md phase 3).** apt mirror aliasing (so
-   `gb.archive.ubuntu.com` and `archive.ubuntu.com` share entries), Windows
-   Update range-fill tuning, npm / PyPI / NuGet pull-through endpoints.
+4. **Depth (PLAN.md phase 3).** Windows Update range-fill tuning, npm /
+   PyPI / NuGet pull-through endpoints. (apt mirror aliasing is done:
+   `Upstreams/AptMirrors.cs`, #21.)
 
 Known limits worth knowing before touching TLS: h2-only clients (gRPC) are
 still tunnelled; Kestrel won't do h2 on a non-TLS endpoint, which is why
