@@ -57,8 +57,13 @@ in `/data`.
 For Garage, create a bucket and key and allow the key on the bucket, then use
 region `garage` (Garage's default `s3_region`) and keep path-style URLs on.
 
-Switching backend empties the cache; objects in the old storage are deleted
-in the background. If the bucket goes away, downloads keep working, they just
+To move an existing cache into a bucket (or back), pick the new storage on
+the **Settings** page and keep "Move the cached files" ticked. HLCacher
+copies every cached file across while it keeps serving from the old storage,
+shows progress on the page, then switches; files that were cached or
+re-downloaded during the copy are fetched again later. Without moving,
+switching backend empties the cache. Either way the old storage's files are
+deleted in the background afterwards. If the bucket goes away, downloads keep working, they just
 aren't cached.
 
 ## Point clients at it

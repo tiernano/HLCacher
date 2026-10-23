@@ -97,7 +97,11 @@
           </div>
         </div>
 
-        <p class="warn" id="storage-warn" hidden>Changing storage empties the cache. Files in the old storage are deleted in the background.</p>
+        <div id="storage-change" hidden>
+          <label class="check"><input type="checkbox" id="migrate" checked><span>Move the cached files to the new storage (<span id="migrate-size"></span>). They are copied first, and the cache keeps working from the old storage until the copy is done.</span></label>
+          <p class="warn" id="storage-warn" hidden>Changing storage without moving the files empties the cache. Files in the old storage are deleted in the background.</p>
+        </div>
+        <p class="muted" id="migration" role="status" hidden></p>
       </section>
 
       <div class="actions">
