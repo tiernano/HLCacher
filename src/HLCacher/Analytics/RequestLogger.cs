@@ -70,7 +70,14 @@ public sealed class RequestLogger : BackgroundService
         _logger = logger;
     }
 
-    public void Log(RequestLogEntry entry) => _channel.Writer.TryWrite(entry);
+    public void Log(RequestLogEntry entry)
+    {
+        // Every request passes through here, so this one line traces all of them when HLCacher logs at Debug.
+        _logger.LogDebug("{Source} {Method} {Url} from {Device} -> {Status} {Result} {Bytes} bytes in {Ms} ms",
+            entry.Source, entry.Method, entry.Url, entry.Device ?? entry.ClientIp, entry.Status, entry.CacheResult,
+            entry.BytesFromCache + entry.BytesFromUpstream, entry.DurationMs);
+        _channel.Writer.TryWrite(entry);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

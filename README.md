@@ -35,6 +35,21 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__AllowLoopbackTargets` [false] | Allow proxying to `localhost`/`127.0.0.1` (only useful for local testing) |
 | `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
 | `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
+| `Logging__LogLevel__HLCacher` [Information] | `Debug` logs every request and each HTTPS decision (intercept or tunnel, and why); see [Logs](#logs) |
+
+### Logs
+
+HLCacher logs to the console, one line per entry with a UTC timestamp:
+`docker logs -f hlcacher`. Set `Logging__LogLevel__HLCacher=Debug` (commented
+out in `docker-compose.yml.example`) to also get:
+
+- every request: source, URL, device, status, cache result, bytes and time
+  (the same as the dashboard's request log);
+- every `CONNECT`: the device, its TLS mode and where the mode came from, and
+  whether it was intercepted or tunnelled and why;
+- upstream failures that are otherwise only counted as errors.
+
+Debug is chatty; switch it back off once you've found what you were after.
 
 The cache size, max file size and storage backend can also be changed at
 runtime on the dashboard's **Settings** page. Saved settings are kept in the
