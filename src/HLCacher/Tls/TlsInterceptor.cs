@@ -1,8 +1,13 @@
 using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using HLCacher.Configuration;
 using HLCacher.Devices;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.Extensions.Options;
 
 namespace HLCacher.Tls;
@@ -23,6 +28,26 @@ public sealed record InterceptedTls(string Host, int Port, ResolvedDevice Device
     public void CountRequest() => Interlocked.Increment(ref _requests);
 }
 
+/// <summary>
+/// Tells Kestrel the connection is TLS and which protocol ALPN picked, so it speaks HTTP/2 when the client chose h2
+/// (the same features Kestrel's own HTTPS middleware sets).
+/// </summary>
+public sealed class InterceptedTlsFeature(SslApplicationProtocol protocol) : ITlsConnectionFeature, ITlsApplicationProtocolFeature
+{
+    public X509Certificate2? ClientCertificate { get; set; }
+
+    public ReadOnlyMemory<byte> ApplicationProtocol { get; } = protocol.Protocol;
+
+    public Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<X509Certificate2?>(null);
+}
+
+/// <summary>Kestrel's HTTP/2 connection pipeline, captured from the internal HTTP/2 endpoint (see Program.cs).</summary>
+public sealed class Http2Pipeline
+{
+    public ConnectionDelegate? Next { get; set; }
+}
+
 /// <summary>An IDuplexPipe over two given ends, for handing a decrypted stream to Kestrel.</summary>
 public sealed class DuplexPipe(PipeReader input, PipeWriter output) : IDuplexPipe
 {
@@ -38,16 +63,24 @@ public sealed class TlsInterceptor
     private const int MaxPeekBytes = 16 * 1024;
 
     private readonly DeviceStore _devices;
+    private readonly Http2Pipeline _http2;
     private readonly TlsOptions _options;
 
-    public TlsInterceptor(DeviceStore devices, IOptions<HLCacherOptions> options)
+    public TlsInterceptor(DeviceStore devices, IOptions<HLCacherOptions> options, Http2Pipeline? http2 = null)
     {
         _devices = devices;
+        _http2 = http2 ?? new Http2Pipeline();
         _options = options.Value.Tls;
     }
 
     /// <summary>Whether this device's connections can be intercepted at all (so the ClientHello is worth reading).</summary>
     public bool MayIntercept(ResolvedDevice device) => _options.Enabled && device.Mode != TlsMode.Off;
+
+    /// <summary>The protocols to offer the client in HLCacher's handshake: h2 too if the client asked for it.</summary>
+    public List<SslApplicationProtocol> ClientProtocols(ClientHelloInfo? hello) =>
+        _options.Http2 && _http2.Next is not null && hello?.Alpn.Contains("h2") == true
+            ? [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11]
+            : [SslApplicationProtocol.Http11];
 
     /// <summary>
     /// Null if the connection should be intercepted, otherwise why it is tunnelled instead. host is the CONNECT
@@ -70,9 +103,10 @@ public sealed class TlsInterceptor
             return "encrypted client hello";
         }
 
+        // A client offering only h2 is almost always gRPC, which needs end-to-end HTTP/2 with trailers.
         if (hello.Alpn.Count > 0 && !hello.Alpn.Contains("http/1.1"))
         {
-            return "client doesn't offer HTTP/1.1";
+            return hello.Alpn.Contains("h2") ? "client offers only HTTP/2 (gRPC)" : "client doesn't offer HTTP/1.1";
         }
 
         // Don't guess which name to impersonate if the client asked for one host and named another.

@@ -125,6 +125,31 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
+    public void Http2_is_offered_only_when_the_client_asks_and_the_pipeline_exists()
+    {
+        var store = CreateStore(new TlsOptions());
+        var pipeline = new Http2Pipeline { Next = _ => Task.CompletedTask };
+        var both = new ClientHelloInfo("pkg.example", ["h2", "http/1.1"], [], 0, false);
+        var h1 = both with { Alpn = ["http/1.1"] };
+        System.Net.Security.SslApplicationProtocol[] h2First =
+            [System.Net.Security.SslApplicationProtocol.Http2, System.Net.Security.SslApplicationProtocol.Http11];
+        System.Net.Security.SslApplicationProtocol[] h1Only = [System.Net.Security.SslApplicationProtocol.Http11];
+
+        var interceptor = new TlsInterceptor(store, Options(new TlsOptions { Enabled = true }), pipeline);
+        Assert.Equal(h2First, interceptor.ClientProtocols(both));
+        Assert.Equal(h1Only, interceptor.ClientProtocols(h1));
+        Assert.Equal(h1Only, interceptor.ClientProtocols(both with { Alpn = [] }));
+
+        // Turned off, or no HTTP/2 endpoint to hand the connection to.
+        Assert.Equal(h1Only, new TlsInterceptor(store, Options(new TlsOptions { Enabled = true, Http2 = false }), pipeline).ClientProtocols(both));
+        Assert.Equal(h1Only, new TlsInterceptor(store, Options(new TlsOptions { Enabled = true })).ClientProtocols(both));
+
+        // h2-only clients (gRPC) stay tunnelled.
+        var all = new ResolvedDevice("user:a", null, TlsMode.All, "device");
+        Assert.Equal("client offers only HTTP/2 (gRPC)", interceptor.ReasonToTunnel("pkg.example", both with { Alpn = ["h2"] }, all));
+    }
+
+    [Fact]
     public async Task ClientHello_is_peeked_without_consuming_it()
     {
         var pipe = new Pipe();

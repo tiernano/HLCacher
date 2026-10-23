@@ -129,7 +129,9 @@ public sealed class ForwardProxyMiddleware
     private static HttpRequestMessage CreateRequest(HttpContext context, Uri target, HttpMethod method, bool forCacheFill)
     {
         var message = new HttpRequestMessage(method, target);
-        var hasBody = context.Request.ContentLength > 0 || context.Request.Headers.TransferEncoding.Count > 0;
+        // HTTP/2 requests stream a body without Content-Length or Transfer-Encoding; Kestrel knows either way.
+        var hasBody = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody
+            ?? (context.Request.ContentLength > 0 || context.Request.Headers.TransferEncoding.Count > 0);
         if (!forCacheFill && hasBody)
         {
             message.Content = new StreamContent(context.Request.Body);

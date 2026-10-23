@@ -148,6 +148,12 @@ public sealed class TlsOptions
     /// <summary>How long a host's certificate on record counts as current before it is probed again.</summary>
     public int ProbeIntervalHours { get; set; } = 24;
 
+    /// <summary>
+    /// Speak HTTP/2 to clients on decrypted connections when they offer it (browsers, curl). Off: HTTP/1.1 only.
+    /// Clients that offer only h2 (almost always gRPC) are tunnelled either way.
+    /// </summary>
+    public bool Http2 { get; set; } = true;
+
     /// <summary>Add hosts whose clients refuse HLCacher's certificate (pinning) to the passthrough list automatically.</summary>
     public bool AutoPassthrough { get; set; } = true;
 

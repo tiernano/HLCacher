@@ -120,8 +120,8 @@ All of this lives in `ConnectTunnel`, after the `CONNECT` is accepted.
    - the host matches the passthrough list,
    - the device is marked "CA not trusted" (see below),
    - the ClientHello offers ECH,
-   - the ALPN list is present and has no `http/1.1` (gRPC-only clients,
-     non-HTTP protocols; `h2` support comes later).
+   - the ALPN list is present and has no `http/1.1` (gRPC clients offer
+     only `h2` and need end-to-end HTTP/2 with trailers; non-HTTP protocols).
    To tunnel, open the upstream TCP connection and write the buffered
    ClientHello bytes first, then pump as today.
 4. **Upstream first.** Before answering the client, connect upstream and do a
@@ -143,6 +143,17 @@ All of this lives in `ConnectTunnel`, after the `CONNECT` is accepted.
    connection are for `https://host/`. Caching, policy and logging then work
    unchanged; cache keys use the `https://` URL so they never collide with
    plain HTTP entries.
+
+   **HTTP/2** (`Tls:Http2`, on by default): when the client offers `h2`,
+   HLCacher offers `h2, http/1.1` in its own handshake. Kestrel only speaks
+   HTTP/2 on endpoints where it terminates TLS itself and turns `Http1AndHttp2`
+   into HTTP/1.1 on the plain proxy port, so the proxy port stays HTTP/1.1
+   and a second, HTTP/2-only endpoint on a random loopback port exists just
+   for its connection pipeline: HLCacher captures that pipeline's `next` and
+   runs h2 connections through it, with `ITlsConnectionFeature` and
+   `ITlsApplicationProtocolFeature` set so Kestrel picks HTTP/2. Anything that
+   actually connects to the loopback port is dropped. Upstream requests stay
+   HTTP/1.1 through `HttpClient`; only the client side changes.
 
 Handshake outcomes from step 5 onwards feed pinning detection.
 
@@ -449,6 +460,7 @@ setup steps.
 | `Tls:ConstrainCa` | `false` |
 | `Tls:LeafCacheSize` | `1000` |
 | `Tls:ProbeCertificates` | `true` (background certificate probe for tunnelled hosts) |
+| `Tls:Http2` | `true` (HTTP/2 to clients that offer it on decrypted connections) |
 
 ## Security notes
 
@@ -489,9 +501,8 @@ setup steps.
   `tls_passthrough`. Not included: the mutual-TLS auto-passthrough from step
   4 (such hosts tunnel already because the upstream check fails) and the
   per-entry hit counter.
-- **T3, polish**: HTTP/2 to clients (ALPN `h2`, set Kestrel's
-  `ITlsApplicationProtocolFeature` before `next`), constrained CA, Prometheus
-  counters for handshake outcomes.
+- **T3, polish**: HTTP/2 to clients (done, see step 6), constrained CA,
+  Prometheus counters for handshake outcomes.
 
 Tests: unit tests for the ClientHello parser (SNI, ALPN, ECH, fragmented
 records) and the learning rule with a fake clock; integration tests with a

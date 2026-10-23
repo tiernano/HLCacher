@@ -38,6 +38,26 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     }
 
     kestrel.ListenAnyIP(options.WebPort);
+
+    // Kestrel only speaks HTTP/2 on endpoints it terminates TLS for itself, so decrypted CONNECTs whose client
+    // picked h2 go through the HTTP pipeline of this HTTP/2-only endpoint instead. It exists for that pipeline;
+    // it listens on a random loopback port and drops anything that actually connects to it.
+    if (options.Tls is { Enabled: true, Http2: true })
+    {
+        kestrel.Listen(IPAddress.Loopback, 0, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http2;
+            listen.Use(next =>
+            {
+                listen.ApplicationServices.GetRequiredService<Http2Pipeline>().Next = next;
+                return connection =>
+                {
+                    connection.Abort();
+                    return Task.CompletedTask;
+                };
+            });
+        });
+    }
 });
 
 builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -65,6 +85,7 @@ builder.Services.AddSingleton<TlsStore>();
 builder.Services.AddSingleton<DeviceStore>();
 builder.Services.AddSingleton<TlsInterceptor>();
 builder.Services.AddSingleton<PinningDetector>();
+builder.Services.AddSingleton<Http2Pipeline>();
 builder.Services.AddSingleton<CertificateAuthority>();
 builder.Services.AddSingleton<CertificateProbe>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateProbe>());
