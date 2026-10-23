@@ -67,8 +67,10 @@ Replace `hlcacher` with the host running the container.
 **Browsers and desktops: use the PAC file.** Set "Automatic proxy
 configuration" (macOS: Settings → Network → Details → Proxies; Windows:
 Settings → Network → Proxy → Use setup script) to
-`http://hlcacher:8080/proxy.pac`. It sends traffic through HLCacher except
-the destinations on the bypass list, which clients reach directly. Manage the
+`http://hlcacher:8080/proxy.pac`. It sends `http://` and `https://` traffic
+through HLCacher except the destinations on the bypass list, which clients
+reach directly (other schemes such as `ftp://` go direct). HTTPS goes through
+as a tunnel and is cached only for devices with TLS interception on. Manage the
 list at `http://hlcacher:8080/bypass.html`: it starts with localhost, plain
 hostnames, `*.local` and the private/link-local ranges, and has a one-click
 Tailscale entry (`100.64.0.0/10` and `*.ts.net`). Changes apply the next time
@@ -102,7 +104,24 @@ refused.
 Acquire::http::Proxy "http://hlcacher:3128";
 ```
 
-Only `http://` sources are cached; `https://` sources are tunnelled.
+`http://` sources are cached. `https://` sources need their own line, and
+are cached only if HLCacher decrypts them (see TLS interception below);
+otherwise they are tunnelled and just logged:
+
+```
+Acquire::http::Proxy "http://buildbox@hlcacher:3128";
+Acquire::https::Proxy "http://buildbox@hlcacher:3128";
+```
+
+The name before `@` (here `buildbox`) shows up on the Devices page, where
+you set its TLS mode to **Allowlist** (with the mirror hosts, e.g.
+`download.docker.com`, on the interception allowlist) or **All**. The client
+must trust the HLCacher CA, which apt reads from the system store:
+
+```
+curl -o /usr/local/share/ca-certificates/hlcacher.crt http://hlcacher:8080/ca.crt
+update-ca-certificates
+```
 
 **Windows Update** (elevated prompt):
 

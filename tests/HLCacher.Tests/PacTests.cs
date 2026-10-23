@@ -69,4 +69,13 @@ public class PacTests
         Assert.Contains("var DOMAINS = [\".ts.net\"];", script);
         Assert.Contains("var NETWORKS = [[\"100.64.0.0\",\"255.192.0.0\"]];", script);
     }
+
+    [Fact]
+    public void Pac_script_proxies_http_and_https_and_sends_other_schemes_direct()
+    {
+        var script = PacGenerator.Generate([], "hlcacher.lan:3128", fallbackDirect: false, resolveHostnames: false, DateTimeOffset.UnixEpoch);
+
+        Assert.Contains("var SCHEMES = {\"http\": true, \"https\": true, \"ws\": true, \"wss\": true};", script);
+        Assert.Contains("if (!SCHEMES.hasOwnProperty(scheme)) return \"DIRECT\";", script);
+    }
 }
