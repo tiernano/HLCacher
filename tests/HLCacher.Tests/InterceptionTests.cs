@@ -194,7 +194,7 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
-    public void Ca_is_created_once_with_a_private_key_file_and_signs_leaves()
+    public async Task Ca_is_created_once_with_a_private_key_file_and_signs_leaves()
     {
         var options = Options(new TlsOptions { Enabled = true });
         using var ca = new CertificateAuthority(options, TimeProvider.System, NullLogger<CertificateAuthority>.Instance);
@@ -225,6 +225,10 @@ public sealed class InterceptionTests : IDisposable
         Assert.True(chain.Build(leaf), string.Join(", ", chain.ChainStatus.Select(s => s.StatusInformation)));
 
         Assert.Same(ca.GetLeaf("mirror.example"), ca.GetLeaf("mirror.example"));
+
+        // A browser's parallel first connections share one leaf instead of minting one each.
+        var parallel = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => ca.GetLeaf("parallel.example"))));
+        Assert.All(parallel, leaf => Assert.Same(parallel[0], leaf));
         Assert.True(ca.GetLeaf("10.0.0.5").TargetCertificate.MatchesHostname("10.0.0.5"));
     }
 
