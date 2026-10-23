@@ -30,7 +30,8 @@ public sealed class CachingFetcherTests : IDisposable
             TimeProvider.System,
             NullLogger<CachingFetcher>.Instance)
         {
-            UpstreamIdleTimeout = TimeSpan.FromMilliseconds(200),
+            UpstreamIdleTimeout = TimeSpan.FromSeconds(1),
+            FillWait = TimeSpan.FromMilliseconds(100),
         };
     }
 
@@ -57,6 +58,23 @@ public sealed class CachingFetcherTests : IDisposable
         var second = await ServeAsync(Immutable, _ => Ok(new MemoryStream("whole"u8.ToArray()))).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(StatusCodes.Status200OK, second.Response.StatusCode);
         Assert.Equal("whole", Body(second));
+    }
+
+    [Fact]
+    public async Task A_second_client_does_not_wait_for_another_clients_whole_download()
+    {
+        var slow = new Pipe();
+        await slow.Writer.WriteAsync("first part"u8.ToArray());
+        var first = ServeAsync(Immutable, _ => Ok(slow.Reader.AsStream()));
+        await Task.Delay(50);
+
+        var second = await ServeAsync(Immutable, _ => Ok(new MemoryStream("whole"u8.ToArray()))).WaitAsync(TimeSpan.FromMilliseconds(800));
+
+        Assert.False(first.IsCompleted);
+        Assert.Equal(CacheResults.Bypass, second.Response.Headers["X-Cache"]);
+        Assert.Equal("whole", Body(second));
+        await slow.Writer.CompleteAsync();
+        await first;
     }
 
     [Fact]

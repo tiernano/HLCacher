@@ -64,6 +64,9 @@ public sealed class CachingFetcher
     /// </summary>
     public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long a miss waits for another request's fill of the same object before fetching it uncached.</summary>
+    public TimeSpan FillWait { get; init; } = TimeSpan.FromSeconds(2);
+
     public async Task ServeAsync(HttpContext context, UpstreamRequest request)
     {
         var started = Stopwatch.GetTimestamp();
@@ -136,7 +139,16 @@ public sealed class CachingFetcher
             return;
         }
 
-        using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
+        var fill = await TryAcquireFillAsync(request.CacheKey, context.RequestAborted);
+        if (fill is null)
+        {
+            // Another request is still downloading this object (a big one, or the background fill for a Range
+            // request). Don't hold this client back until all of it is in: fetch it directly, uncached.
+            await PassThroughAsync(context, request, started);
+            return;
+        }
+
+        using (fill)
         {
             // Another request may have filled the cache while this one waited for the lock.
             entry = await LookupAsync(request);
@@ -149,6 +161,21 @@ public sealed class CachingFetcher
             using var upstreamRequest = request.CreateRequest(HttpMethod.Get, true);
             using var response = await request.Send(upstreamRequest, CancellationToken.None);
             await StoreAndServeAsync(context, request, response, started);
+        }
+    }
+
+    /// <summary>The key's fill lock, or null if another request still holds it after FillWait.</summary>
+    private async Task<IDisposable?> TryAcquireFillAsync(string key, CancellationToken ct)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(FillWait);
+        try
+        {
+            return await _locks.AcquireAsync(key, wait.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
