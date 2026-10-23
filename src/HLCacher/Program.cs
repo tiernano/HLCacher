@@ -6,6 +6,7 @@ using HLCacher.Configuration;
 using HLCacher.Pac;
 using HLCacher.Proxy;
 using HLCacher.Storage;
+using HLCacher.Tls;
 using HLCacher.Upstreams;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Options;
@@ -49,6 +50,9 @@ builder.Services.AddSingleton<AnalyticsQueries>();
 builder.Services.AddSingleton<ConnectTunnel>();
 builder.Services.AddSingleton<RegistryClient>();
 builder.Services.AddSingleton<BypassStore>();
+builder.Services.AddSingleton<TlsStore>();
+builder.Services.AddSingleton<CertificateProbe>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateProbe>());
 
 // The forward proxy relays redirects to the client; pull-through clients follow them so the final
 // object is cached under the original URL. No client decompresses: bytes are stored and served as sent.
@@ -74,6 +78,7 @@ app.MapDashboardApi();
 app.MapRegistryMirror();
 app.MapGitHubMirror();
 app.MapPac();
+app.MapTlsApi();
 
 app.Logger.LogInformation(
     "HLCacher proxy on :{ProxyPort}, web on :{WebPort}, data in {DataPath}",

@@ -177,6 +177,30 @@ button.primary { border: 1px solid var(--accent); background: var(--accent); col
 
 .error { color: var(--series-miss); margin: 0 0 12px; font-size: 13px; }
 
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--grid); }
+.badge.tls-ok { border-color: var(--series-hit); }
+.badge.tls-bad { border-color: var(--series-miss); color: var(--series-miss); }
+.warn { color: var(--series-miss); }
+a.more { color: var(--accent); text-decoration: none; font-size: 13px; }
+h3 { margin: 16px 0 8px; font-size: 13px; color: var(--text-secondary); font-weight: 600; }
+dd.wrap { word-break: break-word; }
+ol.chain { margin: 0; padding-left: 18px; }
+
+dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  padding: 16px 20px;
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 @media (max-width: 560px) {
   .kv { grid-template-columns: 1fr; }
   .kv dt { margin-top: 6px; }

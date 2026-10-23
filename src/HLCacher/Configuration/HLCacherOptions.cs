@@ -36,6 +36,8 @@ public sealed class HLCacherOptions
 
     public PacOptions Pac { get; set; } = new();
 
+    public TlsOptions Tls { get; set; } = new();
+
     public long MaxCacheSizeBytes => MaxCacheSizeMb * 1024 * 1024;
 
     public long MaxObjectSizeBytes => MaxObjectSizeMb * 1024 * 1024;
@@ -80,4 +82,16 @@ public sealed class PacOptions
     /// request in the browser. Without it network rules only match URLs that use an IP address.
     /// </summary>
     public bool ResolveHostnames { get; set; }
+}
+
+public sealed class TlsOptions
+{
+    /// <summary>
+    /// Fetch the certificate of tunnelled hosts with a background TLS handshake when the tunnel couldn't see it
+    /// (TLS 1.3 encrypts it).
+    /// </summary>
+    public bool ProbeCertificates { get; set; } = true;
+
+    /// <summary>How long a host's certificate on record counts as current before it is probed again.</summary>
+    public int ProbeIntervalHours { get; set; } = 24;
 }

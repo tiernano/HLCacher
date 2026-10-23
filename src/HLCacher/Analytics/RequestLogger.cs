@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using HLCacher.Caching;
 using HLCacher.Configuration;
 using HLCacher.Storage;
+using HLCacher.Tls;
 using Microsoft.Extensions.Options;
 
 namespace HLCacher.Analytics;
@@ -38,7 +39,9 @@ public sealed record RequestLogEntry(
     long BytesFromCache,
     long BytesFromUpstream,
     long DurationMs,
-    string? ContentType);
+    string? ContentType,
+    TlsSessionInfo? Tls = null,
+    long Id = 0);
 
 /// <summary>
 /// Queues request log entries and writes them to SQLite in batches, so logging never blocks a request.
@@ -114,9 +117,12 @@ public sealed class RequestLogger : BackgroundService
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO requests (ts, source, client_ip, method, host, url, status, cache_result, category,
-                                      bytes_cache, bytes_upstream, duration_ms, content_type)
+                                      bytes_cache, bytes_upstream, duration_ms, content_type,
+                                      tls_sni, tls_version, tls_cipher, tls_alpn, tls_cert, tls_validation,
+                                      tls_handshake_ms)
                 VALUES ($ts, $source, $ip, $method, $host, $url, $status, $result, $category,
-                        $bcache, $bup, $duration, $ct)
+                        $bcache, $bup, $duration, $ct,
+                        $sni, $tlsver, $cipher, $alpn, $cert, $validation, $handshake)
                 """;
             foreach (var e in batch)
             {
@@ -133,7 +139,14 @@ public sealed class RequestLogger : BackgroundService
                     .With("$bcache", e.BytesFromCache)
                     .With("$bup", e.BytesFromUpstream)
                     .With("$duration", e.DurationMs)
-                    .With("$ct", e.ContentType);
+                    .With("$ct", e.ContentType)
+                    .With("$sni", e.Tls?.ServerName)
+                    .With("$tlsver", e.Tls?.Version)
+                    .With("$cipher", e.Tls?.CipherSuite)
+                    .With("$alpn", e.Tls?.Alpn)
+                    .With("$cert", e.Tls?.CertificateFingerprint)
+                    .With("$validation", e.Tls?.Validation)
+                    .With("$handshake", e.Tls?.HandshakeMs);
                 await command.ExecuteNonQueryAsync();
             }
 
