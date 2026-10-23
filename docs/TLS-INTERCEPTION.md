@@ -37,25 +37,73 @@ can then be sent down the plain tunnel from then on.
   logged; a passthrough host still goes through the proxy and is logged as a
   tunnel.
 
-## Modes
+## Modes, per device
 
-One setting, `Tls:Mode`:
+There is no single global switch. Each **device** gets a mode, picked in the
+dashboard:
 
 | Mode | Behaviour |
 |---|---|
-| `Off` (default) | Everything tunnels, exactly as today. |
-| `Allowlist` | Only hosts on `Tls:InterceptHosts` are intercepted. |
-| `All` | Everything is intercepted except the passthrough list. |
+| `Off` | Everything tunnels, exactly as today. |
+| `Allowlist` | Only hosts on the interception allowlist are decrypted. |
+| `All` | Everything is decrypted except the passthrough list. |
 
-Recommended for most homelabs: `Allowlist` with the package and download hosts
-that matter. Pinning detection still runs in `Allowlist` mode (an allowlisted
-host can still be pinned by some client), but it matters most in `All` mode,
-where it is what keeps phones and apps working.
+Devices nobody has configured use the **default mode**, which is `Off` out of
+the box. So turning on the CA changes nothing until you pick a mode for a
+device or change the default.
 
-Interception can also be limited to client networks with
-`Tls:InterceptClients` (CIDRs, empty means all). A sensible setup is to
-intercept only for servers and VMs that have the CA installed and leave phones
-and laptops on tunnel.
+Typical setup: build servers and VMs with the CA installed on `All` or
+`Allowlist`, phones and the family laptop on `Off`. Pinning detection runs for
+every device that isn't `Off`. It matters most on `All`, where it is what
+keeps apps working.
+
+The interception allowlist and the passthrough list are shared by all
+devices. The mode decides which of them applies.
+
+## Identifying devices
+
+Per-device modes only work if HLCacher can tell devices apart. Behind
+Docker's port publishing that often fails: with Docker Desktop or OrbStack on
+a Mac, and with Docker's userland proxy on Linux, every connection arrives
+from the bridge gateway's IP. HLCacher therefore supports four ways to
+identify a device, checked in this order:
+
+1. **Proxy username.** The client puts a name in the proxy URL:
+   `http://buildbox@hlcacher:3128` (any password, or none). HLCacher reads
+   `Proxy-Authorization: Basic` on the `CONNECT` and on plain HTTP requests
+   and uses the username as the device name. This works through any NAT. apt
+   (`Acquire::http::Proxy "http://buildbox@hlcacher:3128";`), curl, wget,
+   Docker, pip, npm and the `http_proxy` environment variable all support it.
+   Browsers and macOS/Windows system proxy settings handle it poorly (they
+   prompt), so those are better served by option 2. HLCacher never *requires*
+   a username: without one it falls through to the next method. (If proxy
+   auth is added later as access control, the same header carries both.)
+2. **Profile ports.** Extra proxy listeners, each tied to one mode, e.g.
+   `3128` uses the default mode, `3129` is always `All`, `3130` is always
+   `Off`. A device picks its mode by which port it uses. This works through
+   any NAT and with every client, including browsers and system proxy
+   settings. The PAC file takes a parameter (`/proxy.pac?mode=all`) and hands
+   out the matching port, so a laptop's system settings can point at a PAC
+   URL and get the right port.
+3. **Source IP or network.** Matched against IP/CIDR rules ("10.0.5.0/24 is
+   the lab VLAN"). This works only when HLCacher sees real client addresses:
+   `network_mode: host` on Linux, a macvlan/ipvlan network that gives the
+   container its own LAN IP, or a Linux host with
+   `"userland-proxy": false` in `daemon.json`. On a Mac with OrbStack or
+   Docker Desktop it will see one address; the dashboard detects that (all
+   recent clients share the Docker gateway IP) and says so, pointing at
+   options 1 and 2.
+4. **Default mode** for anything not matched.
+
+The dashboard's **Devices** list shows every identity seen recently (name,
+IP or port), with last seen, request count, CA status (see "Devices that
+don't trust the CA") and a mode dropdown. Picking a mode there saves a rule.
+New devices show up automatically, with the default mode, so you configure
+a device after it has made its first request.
+
+The README gets a short section for the Mac/OrbStack case: use profile ports
+(or the PAC parameter) for the Mac itself, and proxy usernames for VMs and
+containers.
 
 ## Connection flow
 
@@ -68,9 +116,9 @@ All of this lives in `ConnectTunnel`, after the `CONNECT` is accepted.
 3. Decide the mode for this connection. The host is the `CONNECT` target; if
    the SNI is present and differs from it, tunnel (don't guess). Tunnel when
    any of these hold:
-   - the mode doesn't cover this host or client,
+   - the device's mode (see "Identifying devices") doesn't cover this host,
    - the host matches the passthrough list,
-   - the client is marked "CA not trusted" (see below),
+   - the device is marked "CA not trusted" (see below),
    - the ClientHello offers ECH,
    - the ALPN list is present and has no `http/1.1` (gRPC-only clients,
      non-HTTP protocols; `h2` support comes later).
@@ -145,36 +193,43 @@ such as a cipher mismatch or our own bug, which are logged but never learned.
 
 The silent-close signal is noisy on its own: browsers open speculative
 preconnects and close them unused. So it carries less weight, and any
-successful request from the same client to the same host cancels it out.
+successful request from the same device to the same host cancels it out.
 
 ### Learning rule
 
-Per (client IP, host) HLCacher keeps a small in-memory window of recent
+Per (device, host) HLCacher keeps a small in-memory window of recent
 outcomes (default 10 minutes). A host is added to the passthrough list when,
 within the window and with no successful intercepted request for that pair:
 
 - 2 or more rejected or dropped handshakes, or
 - 3 or more silent closes.
 
-The learned entry is host-wide, not per client: pinning is a property of the
-app talking to that host, and the next client with the same app would hit the
-same failure. The entry records which clients triggered it, the signal, the
+The learned entry is host-wide, not per device: pinning is a property of the
+app talking to that host, and the next device with the same app would hit the
+same failure. The entry records which devices triggered it, the signal, the
 counts and first/last seen.
 
-### Clients that don't trust the CA at all
+When every device shares one identity (the Docker NAT case with no usernames
+or profile ports), learning still works, just with less precision. The
+untrusted-device check below can't tell one phone from the rest, which is
+one more reason to use usernames or profile ports there.
 
-A client that never installed the CA (or an Android phone, where apps ignore
+### Devices that don't trust the CA
+
+A device that never installed the CA (or an Android phone, where apps ignore
 user CAs) fails on every host. Without care, it would teach HLCacher to pass
-through the whole internet. So, per client IP:
+through the whole internet. So, per device:
 
-- If a client has failures on 5 or more distinct hosts within the window and
+- If a device has failures on 5 or more distinct hosts within the window and
   no successful intercepted request ever, it is marked **CA not trusted**.
 - From then on all of its connections tunnel, and its failures are not used
   to learn hosts. Host entries it already caused in that window are rolled
   back.
-- The dashboard lists these clients with a "Retry" button that clears the
-  mark (after you install the CA). A single successful intercepted request
-  also clears it.
+- The Devices list shows the mark with a "Retry" button that clears it
+  (after you install the CA). A single successful intercepted request also
+  clears it.
+- The mark is automatic and sits on top of the device's mode; it doesn't
+  change the mode you picked.
 
 ### The first connection still fails
 
@@ -211,6 +266,84 @@ user-visible failure each time. Entries show "last seen" so stale ones are easy
 to spot and remove. Removing an entry re-enables interception; if the host is
 still pinned it will simply be learned again.
 
+## Upstream TLS details
+
+Every HTTPS connection, tunnelled or intercepted, records what HLCacher can
+see of its TLS session. Then the dashboard can answer questions like "which
+hosts still use TLS 1.2", "whose certificate expires this month" and "why
+did this connection fail".
+
+### What is visible
+
+| Detail | Tunnel | Intercept |
+|---|---|---|
+| SNI, client's ALPN list, TLS versions and cipher suites the client offered, ECH present | yes (ClientHello is plaintext) | yes |
+| Negotiated TLS version and cipher suite | yes (read from the plaintext ServerHello) | yes (from HLCacher's own upstream `SslStream`) |
+| Negotiated ALPN | TLS 1.2 only (it's encrypted in TLS 1.3) | yes |
+| Server certificate chain | TLS 1.2 only; in TLS 1.3 the certificate is encrypted. Filled in by the certificate probe below | yes, the full chain |
+| Chain validation result | from the probe | yes, from the real handshake: OK, or the reason (`RemoteCertificateNameMismatch`, `UntrustedRoot`, expired, …) |
+| Upstream asked for a client certificate | no | yes |
+| Handshake time | no (only the TCP connect time) | yes |
+
+For tunnels, HLCacher keeps a small parser on the first bytes in each
+direction (ClientHello and ServerHello, then for TLS 1.2 the Certificate
+message). It reads them as they are pumped and never changes or delays them.
+
+**Certificate probe.** Most traffic is TLS 1.3, so a tunnel alone usually
+can't see the certificate. When a tunnelled host has no certificate on
+record from the last 24 hours, HLCacher makes one background TLS handshake
+to it (same SNI, then closes) and records the chain and validation result.
+It is rate limited, never on the client's path, and can be turned off with
+`Tls:ProbeCertificates`. It runs even when `Tls:Enabled` is false, so this
+logging works before any interception is set up.
+
+### Storage
+
+Certificates are stored once, keyed by fingerprint; connections point at
+them.
+
+```sql
+CREATE TABLE IF NOT EXISTS tls_certificates (
+    fingerprint  TEXT PRIMARY KEY,      -- SHA-256 of the leaf, hex
+    subject      TEXT NOT NULL,
+    issuer       TEXT NOT NULL,
+    sans         TEXT NOT NULL,         -- JSON array
+    not_before   INTEGER NOT NULL,
+    not_after    INTEGER NOT NULL,
+    key_type     TEXT NOT NULL,         -- e.g. "ECDSA P-256", "RSA 2048"
+    sig_alg      TEXT NOT NULL,
+    chain        TEXT NOT NULL,         -- JSON: subject, issuer, fingerprint, expiry per intermediate/root
+    first_seen   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tls_hosts (   -- latest known state per host, for the certificates view
+    host         TEXT PRIMARY KEY,
+    fingerprint  TEXT,
+    validation   TEXT,                  -- ok | name_mismatch | untrusted_root | expired | ...
+    tls_version  TEXT,
+    cipher       TEXT,
+    source       TEXT NOT NULL,         -- intercept | tunnel | probe
+    checked_at   INTEGER NOT NULL
+);
+```
+
+Columns added to `requests` (one value per TLS connection; every request on
+an intercepted connection carries its connection's values):
+`tls_sni`, `tls_version`, `tls_cipher`, `tls_alpn`, `tls_cert` (fingerprint),
+`tls_validation`, `tls_handshake_ms`. The ClientHello offer (versions, suites,
+ALPN list) isn't stored per request, only summarised per device, since it's
+large and rarely needed.
+
+### In the dashboard
+
+- **Request details:** clicking a row in the recent-requests table opens a
+  panel with the TLS fields and the certificate (subject, issuer, SANs,
+  validity, fingerprint, chain).
+- **Certificates page:** one row per host from `tls_hosts`: issuer, expiry
+  (highlighted under 14 days), validation result, TLS version, last checked.
+  Filters for "expiring soon", "invalid" and "TLS 1.2 or older".
+- **Tiles:** TLS versions and top issuers for the chosen time window.
+
 ## Storage
 
 New table next to the PAC work's `bypass_entries`:
@@ -222,7 +355,7 @@ CREATE TABLE IF NOT EXISTS tls_passthrough (
     source      TEXT NOT NULL,          -- seed | manual | learned
     category    TEXT,                   -- seed category, null otherwise
     reason      TEXT,                   -- e.g. "unknown_ca alert x3", "upstream requires client certificate"
-    clients     TEXT,                   -- JSON array of client IPs that triggered learning
+    devices     TEXT,                   -- JSON array of device ids that triggered learning
     hits        INTEGER NOT NULL DEFAULT 0,
     enabled     INTEGER NOT NULL DEFAULT 1,
     created_at  INTEGER NOT NULL,
@@ -230,13 +363,34 @@ CREATE TABLE IF NOT EXISTS tls_passthrough (
     expires_at  INTEGER                 -- null = never
 );
 
-CREATE TABLE IF NOT EXISTS tls_clients (
-    client_ip   TEXT PRIMARY KEY,
-    state       TEXT NOT NULL,          -- trusted | untrusted
-    since       INTEGER NOT NULL,
-    note        TEXT
+CREATE TABLE IF NOT EXISTS devices (
+    id          TEXT PRIMARY KEY,       -- "user:buildbox", "ip:10.0.5.12", "port:3129"
+    name        TEXT,                   -- display name, editable
+    tls_mode    TEXT,                   -- off | allowlist | all; null = default mode
+    ca_state    TEXT NOT NULL DEFAULT 'unknown',  -- unknown | trusted | untrusted
+    first_seen  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_rules (   -- IP/CIDR rules that name a group of devices
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    network     TEXT NOT NULL UNIQUE,   -- CIDR
+    name        TEXT,
+    tls_mode    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tls_intercept_hosts (   -- the Allowlist-mode list
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    pattern     TEXT NOT NULL UNIQUE,
+    created_at  INTEGER NOT NULL
 );
 ```
+
+Profile ports are config, not rows: they are listeners, so changing them
+needs a restart.
+
+The `requests` table also gains a `device` column, so the existing
+"top clients" view can show device names instead of one Docker gateway IP.
 
 Patterns reuse `BypassRule` parsing from the PAC work (minus CIDR rules,
 which don't apply to SNI host names), so both lists accept the same syntax.
@@ -256,31 +410,39 @@ of the difference:
 
 1. **PAC bypass** (from the PAC work): clients connect directly.
 2. **TLS passthrough**: goes through HLCacher, never decrypted. Columns:
-   pattern, source badge (Seeded / Manual / Learned), reason, clients, last
+   pattern, source badge (Seeded / Manual / Learned), reason, devices, last
    seen, hits. Actions: disable, remove, "keep" (turn a learned entry into a
    manual one), and "also bypass in PAC".
-3. **Interception**: mode, allowlist, client networks, CA download and
-   install instructions, regenerate CA, the "CA not trusted" client list, and
-   a "Recent handshake failures" table showing suspects below the learning
-   threshold (useful when something breaks and you want to add it by hand).
+3. **Interception**: default mode, the interception allowlist, CA download
+   and install instructions, regenerate CA, and a "Recent handshake failures"
+   table showing suspects below the learning threshold (useful when something
+   breaks and you want to add it by hand).
+
+Plus a separate **Devices** page: every device seen recently with a mode
+dropdown (Default / Off / Allowlist / All), CA status with "Retry", rename,
+and the IP/CIDR rules. It shows a warning banner when all recent traffic
+comes from one Docker gateway address, with the username and profile-port
+setup steps.
 
 ## Configuration
 
 | Key | Default |
 |---|---|
-| `Tls:Mode` | `Off` (`Off`, `Allowlist`, `All`) |
-| `Tls:InterceptHosts` | `[]` (patterns, used in `Allowlist` mode) |
-| `Tls:InterceptClients` | `[]` (CIDRs; empty = all clients) |
+| `Tls:Enabled` | `false` (creates the CA and turns the feature on) |
+| `Tls:DefaultMode` | `Off` (`Off`, `Allowlist`, `All`); editable in the UI |
+| `Tls:ProfilePorts` | `{}` (e.g. `{ "3129": "All", "3130": "Off" }`) |
+| `Tls:DeviceFromProxyUser` | `true` |
 | `Tls:AutoPassthrough` | `true` |
 | `Tls:Detection:WindowMinutes` | `10` |
 | `Tls:Detection:RejectThreshold` | `2` |
 | `Tls:Detection:SilentCloseThreshold` | `3` |
 | `Tls:Detection:SilentCloseSeconds` | `3` |
-| `Tls:Detection:UntrustedClientHosts` | `5` |
+| `Tls:Detection:UntrustedDeviceHosts` | `5` |
 | `Tls:SeedCategories` | all categories |
 | `Tls:LearnedExpiryDays` | `0` (never) |
 | `Tls:ConstrainCa` | `false` |
 | `Tls:LeafCacheSize` | `1000` |
+| `Tls:ProbeCertificates` | `true` (background certificate probe for tunnelled hosts) |
 
 ## Security notes
 
@@ -295,20 +457,26 @@ of the difference:
   anyone on the LAN who can open the dashboard can switch on interception for
   any host. Phase T1 should ship with at least the client-IP restriction on
   the web port, or dashboard auth, before `Tls:Mode` can be changed from the
-  UI. Until then it's config-file only.
+  UI. Until then it's config-file only. Proxy usernames identify devices;
+  they are not authentication, since anyone can type any name.
 - Upstream certificates are always validated (step 4). There is no "ignore
   upstream errors" switch; invalid upstreams are tunnelled so the client
   decides.
 
 ## Delivery
 
+- **T0, TLS visibility** (works with interception off): ClientHello and
+  ServerHello parsing on tunnels, the certificate probe, `tls_certificates` /
+  `tls_hosts` tables and the new `requests` columns, request details panel,
+  Certificates page.
 - **T1, interception core**: CA generation and download, leaf minting, the
   ClientHello parser, upstream-first handshake with fallback to tunnel,
-  `Allowlist` mode, HTTP/1.1 only, hand-off to the existing pipeline, `tls`
-  column in the log. Config-file only.
+  device identification (username, profile ports, IP rules), per-device
+  modes, the Devices page, HTTP/1.1 only, hand-off to the existing pipeline,
+  `tls` and `device` columns in the log.
 - **T2, pinning detection**: outcome classification, learning rule,
-  untrusted-client detection, seed list, `tls_passthrough` / `tls_clients`
-  tables, `All` mode, dashboard section.
+  untrusted-device detection, seed list, `tls_passthrough` table, dashboard
+  section.
 - **T3, polish**: HTTP/2 to clients (ALPN `h2`, set Kestrel's
   `ITlsApplicationProtocolFeature` before `next`), constrained CA, Prometheus
   counters for handshake outcomes.
@@ -322,10 +490,9 @@ must never be.
 
 ## Open questions
 
-1. **Default mode.** `Allowlist` (only listed package hosts; pinning
-   detection is a safety net) or `All` (decrypt everything except
-   passthrough; pinning detection does the heavy lifting)?
-2. **Granularity.** Learned entries are host-wide. Should they be per client
+1. ~~Default mode.~~ **Decided (2026-10-23):** per device, chosen in the
+   UI; the default for unconfigured devices is `Off`.
+2. **Granularity.** Learned entries are host-wide. Should they be per device
    instead, so a host pinned by one phone app is still intercepted for a
    server that fetches from it?
 3. **Expiry.** Keep learned entries forever (current proposal) or expire and
