@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLCacher</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>HLCacher</h1>
+    <div class="range" role="group" aria-label="Time range">
+      <button data-hours="1">1h</button>
+      <button data-hours="24" class="active">24h</button>
+      <button data-hours="168">7d</button>
+      <button data-hours="720">30d</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="tiles" aria-label="Summary">
+      <div class="tile"><span class="label">Requests</span><span class="value" id="t-requests">–</span></div>
+      <div class="tile"><span class="label">Hit ratio</span><span class="value" id="t-ratio">–</span></div>
+      <div class="tile"><span class="label">Served</span><span class="value" id="t-served">–</span></div>
+      <div class="tile"><span class="label">Saved (from cache)</span><span class="value" id="t-saved">–</span></div>
+      <div class="tile"><span class="label">Cache size</span><span class="value" id="t-cache">–</span><span class="sub" id="t-entries"></span></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Requests over time</h2>
+        <ul class="legend">
+          <li><span class="swatch hit"></span>Served from cache</li>
+          <li><span class="swatch miss"></span>Fetched upstream</li>
+        </ul>
+      </div>
+      <div class="chart" id="chart"></div>
+      <div class="tooltip" id="tooltip" hidden></div>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>By category</h2>
+        <table id="categories"><thead><tr><th>Category</th><th class="num">Requests</th><th class="num">Hit %</th><th class="num">From cache</th><th class="num">Upstream</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Top hosts</h2>
+        <table id="hosts"><thead><tr><th>Host</th><th class="num">Requests</th><th class="num">Hit %</th><th class="num">Bytes</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Top clients</h2>
+        <table id="clients"><thead><tr><th>Client</th><th class="num">Requests</th><th class="num">Hit %</th><th class="num">Bytes</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Largest cached objects</h2>
+        <table id="entries"><thead><tr><th>URL</th><th class="num">Size</th><th class="num">Hits</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Recent requests</h2>
+      <div class="scroll">
+        <table id="recent"><thead><tr><th>Time</th><th>Source</th><th>Client</th><th>Method</th><th>URL</th><th class="num">Status</th><th>Cache</th><th class="num">Bytes</th><th class="num">ms</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

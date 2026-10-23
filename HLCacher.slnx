@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HLCacher/HLCacher.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HLCacher.Tests/HLCacher.Tests.csproj" />
+  </Folder>
+</Solution>

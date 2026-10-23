@@ -1,0 +1,55 @@
+using HLCacher.Proxy;
+using HLCacher.Upstreams;
+
+namespace HLCacher.Tests;
+
+public class ParsingTests
+{
+    [Theory]
+    [InlineData("CONNECT example.com:443 HTTP/1.1", "example.com", 443)]
+    [InlineData("CONNECT [::1]:8443 HTTP/1.1", "::1", 8443)]
+    public void Connect_targets_are_parsed(string line, string host, int port)
+    {
+        Assert.True(ConnectTunnel.TryParseTarget(line, out var parsedHost, out var parsedPort));
+        Assert.Equal(host, parsedHost);
+        Assert.Equal(port, parsedPort);
+    }
+
+    [Theory]
+    [InlineData("CONNECT example.com HTTP/1.1")]
+    [InlineData("GET http://example.com/ HTTP/1.1")]
+    [InlineData("CONNECT example.com:443")]
+    public void Invalid_connect_lines_are_rejected(string line)
+    {
+        Assert.False(ConnectTunnel.TryParseTarget(line, out _, out _));
+    }
+
+    [Theory]
+    [InlineData("library/nginx/manifests/latest", "library/nginx", false, "latest")]
+    [InlineData("grafana/grafana/blobs/sha256:abc123", "grafana/grafana", true, "sha256:abc123")]
+    [InlineData("a/b/c/manifests/v1.2.3", "a/b/c", false, "v1.2.3")]
+    public void Registry_paths_are_parsed(string path, string repository, bool isBlob, string reference)
+    {
+        Assert.True(RegistryEndpoints.TryParsePath(path, out var r, out var b, out var reference2));
+        Assert.Equal(repository, r);
+        Assert.Equal(isBlob, b);
+        Assert.Equal(reference, reference2);
+    }
+
+    [Theory]
+    [InlineData(null, "registry-1.docker.io")]
+    [InlineData("docker.io", "registry-1.docker.io")]
+    [InlineData("ghcr.io", "ghcr.io")]
+    public void Registry_namespace_selects_upstream(string? ns, string expected)
+    {
+        Assert.Equal(expected, RegistryEndpoints.ResolveUpstream(ns, "registry-1.docker.io"));
+    }
+
+    [Fact]
+    public void Proxy_cache_key_normalises_host_and_default_port()
+    {
+        Assert.Equal(
+            ForwardProxyMiddleware.CacheKeyFor(new Uri("http://Example.COM:80/a?b=1")),
+            ForwardProxyMiddleware.CacheKeyFor(new Uri("http://example.com/a?b=1#frag")));
+    }
+}

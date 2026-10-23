@@ -1,1 +1,94 @@
-# hlcscher
+# HLCacher
+
+A caching service for the homelab. One .NET 10 container that caches apt
+packages, Windows Update content, Docker images, GitHub downloads and general
+HTTP traffic, logs every request, and shows it all on a dashboard.
+
+| Port | What it does |
+|---|---|
+| `3128` | Forward HTTP proxy. Plain HTTP is cached; HTTPS (`CONNECT`) is tunnelled and logged. |
+| `8080` | Dashboard (`/`), JSON API (`/api/...`), Docker registry mirror (`/v2/...`) and GitHub mirror (`/github/...`, `/github-raw/...`). |
+
+See [docs/PLAN.md](docs/PLAN.md) for the architecture and roadmap.
+
+## Run it
+
+```sh
+docker compose up -d --build
+```
+
+Cache blobs and the SQLite database live in the `/data` volume. Open
+`http://<host>:8080/` for the dashboard.
+
+Settings (environment variables, defaults in brackets):
+
+| Variable | Meaning |
+|---|---|
+| `HLCacher__ProxyPort` [3128] / `HLCacher__WebPort` [8080] | Listening ports |
+| `HLCacher__MaxCacheSizeMb` [102400] | LRU eviction kicks in above this |
+| `HLCacher__MaxObjectSizeMb` [20480] | Larger objects are passed through uncached |
+| `HLCacher__LogRetentionDays` [30] | Request log retention |
+| `HLCacher__AllowConnect` [true], `HLCacher__ConnectPorts__0` [443] | HTTPS tunnelling |
+| `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
+| `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
+
+## Point clients at it
+
+Replace `hlcacher` with the host running the container.
+
+**apt** (`/etc/apt/apt.conf.d/01proxy`):
+
+```
+Acquire::http::Proxy "http://hlcacher:3128";
+```
+
+Only `http://` sources are cached; `https://` sources are tunnelled.
+
+**Windows Update** (elevated prompt):
+
+```
+netsh winhttp set proxy hlcacher:3128
+```
+
+**Docker** (`/etc/docker/daemon.json`, then restart dockerd):
+
+```json
+{
+  "registry-mirrors": ["http://hlcacher:8080"],
+  "insecure-registries": ["hlcacher:8080"]
+}
+```
+
+Or pull directly: `docker pull hlcacher:8080/library/alpine:3.20`.
+
+**containerd / k3s** (`/etc/containerd/certs.d/<registry>/hosts.toml`); HLCacher
+picks the upstream from the `ns` parameter containerd adds, so the same
+endpoint works for `docker.io`, `ghcr.io`, `quay.io`, ...:
+
+```toml
+[host."http://hlcacher:8080"]
+  capabilities = ["pull", "resolve"]
+```
+
+**GitHub downloads**: swap the prefix.
+
+```
+https://github.com/cli/cli/releases/download/v2.60.0/gh_2.60.0_linux_amd64.tar.gz
+http://hlcacher:8080/github/cli/cli/releases/download/v2.60.0/gh_2.60.0_linux_amd64.tar.gz
+
+https://raw.githubusercontent.com/owner/repo/main/install.sh
+http://hlcacher:8080/github-raw/owner/repo/main/install.sh
+```
+
+Every response carries `X-Cache: HIT | MISS | REVALIDATED | STALE | BYPASS`.
+
+## Develop
+
+```sh
+dotnet build
+dotnet test
+HLCacher__DataPath=./data HLCacher__ProxyPort=13128 HLCacher__WebPort=18080 dotnet run --project src/HLCacher
+```
+
+Run from `src/HLCacher` (or use `dotnet run --project`) so the dashboard's
+`wwwroot` is found.

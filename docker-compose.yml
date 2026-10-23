@@ -1,0 +1,19 @@
+services:
+  hlcacher:
+    build: .
+    image: hlcacher:latest
+    container_name: hlcacher
+    restart: unless-stopped
+    ports:
+      - "3128:3128" # forward HTTP proxy
+      - "8080:8080" # dashboard, API, registry and GitHub mirrors
+    volumes:
+      - hlcacher-data:/data
+    environment:
+      HLCacher__MaxCacheSizeMb: "102400"
+      # HLCacher__Registry__Username: ""
+      # HLCacher__Registry__Password: ""
+      # HLCacher__GitHub__Token: ""
+
+volumes:
+  hlcacher-data:
