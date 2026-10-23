@@ -153,6 +153,24 @@ public class CachePolicyTests
 
     private static HttpResponseMessage Ok() => new(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
 
+    [Theory]
+    [InlineData("Accept", false)]
+    [InlineData("*", false)]
+    [InlineData("Accept-Encoding, User-Agent", false)]
+    [InlineData("Accept-Encoding", true)]
+    [InlineData(null, true)]
+    public void Responses_that_vary_are_only_stored_when_the_variant_is_accept_encoding(string? vary, bool stored)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK);
+        response.Headers.CacheControl = new CacheControlHeaderValue { MaxAge = TimeSpan.FromDays(1) };
+        if (vary is not null)
+        {
+            response.Headers.TryAddWithoutValidation("Vary", vary);
+        }
+
+        Assert.Equal(stored, CachePolicy.Freshness(CacheRule.Standard(TrafficCategory.Generic), response, Now) is not null);
+    }
+
     [Fact]
     public void A_304_takes_its_freshness_from_its_own_headers()
     {
