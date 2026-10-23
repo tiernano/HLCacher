@@ -181,8 +181,7 @@ public sealed class PinningTests : IDisposable
         Assert.True(await store.UpdatePassthroughAsync(b.Id, enabled: null, keep: true));
 
         _time.Advance(TimeSpan.FromDays(31));
-        store.Reload();
-        Assert.False(store.IsPassthrough("a.example"));
+        Assert.False(store.IsPassthrough("a.example")); // no reload needed: expiry applies on its own
         Assert.True(store.IsPassthrough("b.example"));
         Assert.Equal(PassthroughSources.Manual, Assert.Single(await store.ListPassthroughAsync(), e => e.Pattern == "b.example").Source);
     }
@@ -211,6 +210,18 @@ public sealed class PinningTests : IDisposable
         Assert.True(onlyApple.IsPassthrough("www.apple.com"));
         Assert.False(onlyApple.IsPassthrough("web.whatsapp.com"));
         Assert.False(Assert.Single(await onlyApple.ListPassthroughAsync(), e => e.Pattern == "*.whatsapp.com").Active);
+    }
+
+    [Fact]
+    public async Task Every_device_that_learns_a_host_is_listed_once()
+    {
+        var (store, _) = Create();
+        await store.LearnPassthroughAsync("app.example", "rejected", Phone.Id);
+        await store.LearnPassthroughAsync("app.example", "rejected", Laptop.Id);
+        await store.LearnPassthroughAsync("app.example", "rejected", Phone.Id);
+
+        var entry = Assert.Single(await store.ListPassthroughAsync(), e => e.Pattern == "app.example");
+        Assert.Equal(["user:phone", "user:laptop"], entry.Devices);
     }
 
     [Fact]
