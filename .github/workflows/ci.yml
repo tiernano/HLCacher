@@ -5,37 +5,58 @@ on:
     branches: [main]
   pull_request:
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet build --configuration Release
-      - run: dotnet test --configuration Release --no-build
+permissions:
+  contents: read
 
-  s3:
-    # The S3 storage backend against a real single-node Garage.
+# A new push to a PR cancels its older run; pushes to main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # Build and every test, the S3 backend included (against a real single-node Garage).
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: tests/garage/run-garage.sh >> garage.env
-      - run: |
-          set -a; . <(sed 's/^export //' garage.env); set +a
-          dotnet test --configuration Release --filter FullyQualifiedName~S3BlobStoreTests
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Start Garage
+        run: tests/garage/run-garage.sh | sed 's/^export //' >> "$GITHUB_ENV"
+      - run: dotnet build --configuration Release
+      - name: Test
+        run: |
+          # The S3 tests pass without running when no bucket is configured, so make sure one is.
+          test -n "$HLCACHER_TEST_S3_ENDPOINT"
+          dotnet test --configuration Release --no-build
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
-          push: false
+          load: true
           tags: hlcacher:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        run: |
+          docker run -d --name hlcacher -p 3128:3128 -p 8080:8080 hlcacher:ci
+          for _ in $(seq 30); do curl -fs -o /dev/null http://localhost:8080/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://localhost:8080/
+          curl -fsS -o /dev/null http://localhost:8080/api/settings
+          curl -fsS -o /dev/null -x http://localhost:3128 http://example.com/
+      - name: Container logs
+        if: failure()
+        run: docker logs hlcacher

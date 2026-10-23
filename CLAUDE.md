@@ -57,8 +57,11 @@ docker compose up -d --build   # the real thing; data in the hlcacher-data volum
   after setting device `user:me` to **All** on the Devices page.
 - `HLCacher__AllowLoopbackTargets=true` lets the proxy reach localhost (only
   for local testing; by default loopback targets get a 502).
-- CI (`.github/workflows/ci.yml`): `build` (build + all tests), `s3` (Garage
-  integration tests), `docker` (image build). Keep all three green.
+- CI (`.github/workflows/ci.yml`): `test` (build + all tests, with a Garage
+  bucket so the S3 tests really run) and `docker` (image build + a smoke test
+  of the running container). Keep both green. Dependabot
+  (`.github/dependabot.yml`) opens weekly PRs for NuGet, the Dockerfile's base
+  images and the workflow's actions.
 
 ### On Tiernan's Mac
 
