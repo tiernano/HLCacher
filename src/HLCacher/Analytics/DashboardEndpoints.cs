@@ -23,8 +23,8 @@ public static class DashboardEndpoints
         api.MapGet("/stats/clients", (AnalyticsQueries q, int? hours, int? limit, CancellationToken ct) =>
             q.GetByClientAsync(Window(hours), Limit(limit, 20), ct));
 
-        api.MapGet("/requests", (AnalyticsQueries q, int? limit, CancellationToken ct) =>
-            q.GetRecentAsync(Limit(limit, 100), ct));
+        api.MapGet("/requests", (AnalyticsQueries q, int? limit, string? search, CancellationToken ct) =>
+            q.GetRecentAsync(Limit(limit, 100), ct, search));
 
         api.MapGet("/cache/entries", async (CacheStore store, string? order, int? limit, CancellationToken ct) =>
             (await store.ListAsync(order ?? "size", Limit(limit, 100), ct)).Select(e => new

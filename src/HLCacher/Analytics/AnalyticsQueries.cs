@@ -106,11 +106,22 @@ public sealed class AnalyticsQueries
     public Task<IReadOnlyList<GroupStat>> GetByClientAsync(int hours, int limit, CancellationToken ct) =>
         GroupByAsync("COALESCE(client_ip, 'unknown')", hours, limit, ct);
 
-    public async Task<IReadOnlyList<RequestLogEntry>> GetRecentAsync(int limit, CancellationToken ct)
+    /// <summary>
+    /// Most recent requests, newest first. When <paramref name="search"/> is set, only requests whose host or URL
+    /// contains it (case-insensitive) are returned.
+    /// </summary>
+    public async Task<IReadOnlyList<RequestLogEntry>> GetRecentAsync(int limit, CancellationToken ct, string? search = null)
     {
         await using var connection = _db.Open();
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT {RequestColumns} FROM requests ORDER BY id DESC LIMIT $limit";
+        var filter = "";
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            filter = @"WHERE host LIKE $q ESCAPE '\' OR url LIKE $q ESCAPE '\'";
+            command.With("$q", "%" + EscapeLike(search.Trim()) + "%");
+        }
+
+        command.CommandText = $"SELECT {RequestColumns} FROM requests {filter} ORDER BY id DESC LIMIT $limit";
         command.With("$limit", limit);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var entries = new List<RequestLogEntry>();
@@ -206,6 +217,10 @@ public sealed class AnalyticsQueries
 
         return stats;
     }
+
+    // Treats % and _ in the search text literally rather than as LIKE wildcards.
+    private static string EscapeLike(string value) =>
+        value.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
 
     private long Since(int hours) => Database.ToUnixMs(_time.GetUtcNow() - TimeSpan.FromHours(hours));
 }
