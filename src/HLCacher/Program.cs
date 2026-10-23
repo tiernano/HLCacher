@@ -71,7 +71,12 @@ app.MapWhen(
     proxy => proxy.UseMiddleware<ForwardProxyMiddleware>());
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // Make browsers revalidate (a cheap 304) instead of guessing a cache lifetime, so a new build's pages and
+    // scripts are never mixed with an older build's cached ones.
+    OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = "no-cache",
+});
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 app.MapDashboardApi();
