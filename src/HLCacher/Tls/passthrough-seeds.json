@@ -1,0 +1,42 @@
+{
+  "_comment": "Hosts whose apps are known to pin certificates. Seeded into the TLS passthrough list (source 'seed') on startup. Entries are only ever added: one the user disabled stays disabled. Tls:SeedCategories picks categories.",
+  "Apple": [
+    "*.apple.com",
+    "*.icloud.com",
+    "*.mzstatic.com",
+    "*.apple-cloudkit.com",
+    "*.push.apple.com"
+  ],
+  "Google": [
+    "android.clients.google.com",
+    "play.google.com",
+    "play.googleapis.com",
+    "android.googleapis.com",
+    "fcm.googleapis.com",
+    "firebaseinstallations.googleapis.com",
+    "mtalk.google.com",
+    "*.gvt1.com"
+  ],
+  "Microsoft": [
+    "*.update.microsoft.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "*.events.data.microsoft.com"
+  ],
+  "Messaging": [
+    "*.whatsapp.net",
+    "*.whatsapp.com",
+    "*.signal.org",
+    "*.telegram.org",
+    "*.facebook.com",
+    "*.instagram.com",
+    "*.fbcdn.net"
+  ],
+  "Security": [
+    "*.1password.com",
+    "*.bitwarden.com",
+    "*.tailscale.com",
+    "*.okta.com",
+    "*.duosecurity.com"
+  ]
+}

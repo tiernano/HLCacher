@@ -13,7 +13,14 @@ namespace HLCacher.Tls;
 /// </summary>
 public sealed record InterceptedTls(string Host, int Port, ResolvedDevice Device, TlsSessionInfo Upstream)
 {
+    private int _requests;
+
     public Uri BaseUri => new(Port == 443 ? $"https://{Host}" : $"https://{Host}:{Port}");
+
+    /// <summary>Requests seen on the connection so far; none at all after the handshake may mean pinning.</summary>
+    public int Requests => Volatile.Read(ref _requests);
+
+    public void CountRequest() => Interlocked.Increment(ref _requests);
 }
 
 /// <summary>An IDuplexPipe over two given ends, for handing a decrypted stream to Kestrel.</summary>
@@ -73,6 +80,11 @@ public sealed class TlsInterceptor
             !sni.Equals(host, StringComparison.OrdinalIgnoreCase))
         {
             return "server name differs from CONNECT host";
+        }
+
+        if (_devices.CaStateOf(device.Id) == CaStates.Untrusted)
+        {
+            return "device doesn't trust the HLCacher CA";
         }
 
         if (_devices.IsPassthrough(host))

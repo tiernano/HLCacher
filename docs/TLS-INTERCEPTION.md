@@ -202,7 +202,11 @@ outcomes (default 10 minutes). A host is added to the passthrough list when,
 within the window and with no successful intercepted request for that pair:
 
 - 2 or more rejected or dropped handshakes, or
-- 3 or more silent closes.
+- 3 or more failures of any kind, silent closes included.
+
+A client hanging up while HLCacher is still completing the handshake (the
+connection closes under it) counts as a dropped handshake; HLCacher's own
+15-second handshake timeout counts as neither.
 
 The learned entry is host-wide, not per device: pinning is a property of the
 app talking to that host, and the next device with the same app would hit the
@@ -246,14 +250,16 @@ Shipped as a data file (`Tls/passthrough-seeds.json`) grouped by category so
 each group can be switched off in settings (`Tls:SeedCategories`). Starting
 point, to be checked against real traffic before release:
 
-| Category | Patterns (examples) |
+| Category (`Tls:SeedCategories` name) | Patterns (examples) |
 |---|---|
-| Apple | `*.apple.com`, `*.icloud.com`, `*.mzstatic.com`, `*.push.apple.com`, `*.itunes.apple.com` |
-| Google / Android | `*.googleapis.com` (Play, FCM), `android.clients.google.com`, `play.google.com`, `*.gvt1.com` |
-| Microsoft | `*.update.microsoft.com` (HTTPS metadata is pinned; the payloads on `*.windowsupdate.com` are plain HTTP and cached anyway), `login.microsoftonline.com`, `*.events.data.microsoft.com` |
-| Messaging | `*.whatsapp.net`, `*.whatsapp.com`, `*.signal.org`, `*.telegram.org`, `*.facebook.com`, `*.instagram.com`, `*.fbcdn.net` |
-| Security / auth | `*.1password.com`, `*.bitwarden.com`, `*.tailscale.com`, `*.okta.com`, `*.duosecurity.com` |
-| Privacy | banking, health and government hosts: no reliable public list, so this category starts empty and is meant for the user's own bank etc. |
+| `Apple` | `*.apple.com`, `*.icloud.com`, `*.mzstatic.com`, `*.apple-cloudkit.com`, `*.push.apple.com` |
+| `Google` | `android.clients.google.com`, `play.google.com`, `play.googleapis.com`, `android.googleapis.com`, `fcm.googleapis.com`, `mtalk.google.com`, `*.gvt1.com`. Not `*.googleapis.com`: `storage.googleapis.com` serves many package downloads worth caching. |
+| `Microsoft` | `*.update.microsoft.com` (HTTPS metadata is pinned; the payloads on `*.windowsupdate.com` are plain HTTP and cached anyway), `login.microsoftonline.com`, `login.live.com`, `*.events.data.microsoft.com` |
+| `Messaging` | `*.whatsapp.net`, `*.whatsapp.com`, `*.signal.org`, `*.telegram.org`, `*.facebook.com`, `*.instagram.com`, `*.fbcdn.net` |
+| `Security` | `*.1password.com`, `*.bitwarden.com`, `*.tailscale.com`, `*.okta.com`, `*.duosecurity.com` |
+
+Banking, health and government hosts have no reliable public list, so they
+are left to the manual passthrough list.
 
 Seeded entries can be disabled individually; they are never deleted, so a
 later seed update can't resurrect one the user turned off.
@@ -480,7 +486,9 @@ setup steps.
   logged as `client_rejected`.
 - **T2, pinning detection**: outcome classification, learning rule,
   untrusted-device detection, seed list, learned entries in
-  `tls_passthrough`.
+  `tls_passthrough`. Not included: the mutual-TLS auto-passthrough from step
+  4 (such hosts tunnel already because the upstream check fails) and the
+  per-entry hit counter.
 - **T3, polish**: HTTP/2 to clients (ALPN `h2`, set Kestrel's
   `ITlsApplicationProtocolFeature` before `next`), constrained CA, Prometheus
   counters for handshake outcomes.
@@ -496,10 +504,11 @@ must never be.
 
 1. ~~Default mode.~~ **Decided (2026-10-23):** per device, chosen in the
    UI; the default for unconfigured devices is `Off`.
-2. **Granularity.** Learned entries are host-wide. Should they be per device
-   instead, so a host pinned by one phone app is still intercepted for a
-   server that fetches from it?
-3. **Expiry.** Keep learned entries forever (current proposal) or expire and
-   re-probe them, e.g. after 30 days?
+2. **Granularity.** Built host-wide in T2, as proposed. Should they be per
+   device instead, so a host pinned by one phone app is still intercepted for
+   a server that fetches from it?
+3. ~~Expiry.~~ Built as proposed: kept forever by default,
+   `Tls:LearnedExpiryDays` expires them, and "Keep" turns a learned entry
+   into a manual one that never expires.
 4. **Constrained CA.** Worth making the default in `Allowlist` mode, given the
    reinstall cost when the allowlist changes?

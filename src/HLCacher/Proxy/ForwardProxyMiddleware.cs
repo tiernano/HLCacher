@@ -55,6 +55,7 @@ public sealed class ForwardProxyMiddleware
         {
             // Always the host the client CONNECTed to and HLCacher checked, whatever the Host header says.
             source = Sources.Intercept;
+            intercepted.CountRequest();
             context.Items[DeviceItem] = intercepted.Device.Id;
             if (rawTarget is null || !rawTarget.StartsWith('/') || !Uri.TryCreate(intercepted.BaseUri, rawTarget, out target))
             {

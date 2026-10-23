@@ -30,14 +30,24 @@ public sealed class ConnectTunnel
     private static readonly byte[] ConnectPrefix = "CONNECT "u8.ToArray();
     private static readonly byte[] HeaderTerminator = "\r\n\r\n"u8.ToArray();
 
-    /// <summary>Validation value logged when the client refused HLCacher's certificate.</summary>
+    /// <summary>Validation value logged when the client refused HLCacher's certificate with an alert.</summary>
     public const string ClientRejected = "client_rejected";
+
+    /// <summary>Validation value logged when the client hung up during HLCacher's handshake.</summary>
+    public const string ClientDropped = "client_dropped";
+
+    /// <summary>Validation value logged when the client finished the handshake, then closed without a request.</summary>
+    public const string ClientClosed = "client_closed";
+
+    /// <summary>Validation value logged when the client handshake failed for another reason.</summary>
+    public const string ClientHandshakeFailed = "client_handshake_failed";
 
     private readonly RequestLogger _requestLog;
     private readonly TlsStore _tlsStore;
     private readonly CertificateProbe _probe;
     private readonly DeviceStore _devices;
     private readonly TlsInterceptor _interceptor;
+    private readonly PinningDetector _pinning;
     private readonly IServiceProvider _services;
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
@@ -49,6 +59,7 @@ public sealed class ConnectTunnel
         CertificateProbe probe,
         DeviceStore devices,
         TlsInterceptor interceptor,
+        PinningDetector pinning,
         IServiceProvider services,
         IOptions<HLCacherOptions> options,
         TimeProvider time,
@@ -59,6 +70,7 @@ public sealed class ConnectTunnel
         _probe = probe;
         _devices = devices;
         _interceptor = interceptor;
+        _pinning = pinning;
         _services = services;
         _options = options.Value;
         _time = time;
@@ -342,13 +354,27 @@ public sealed class ConnectTunnel
         catch (Exception ex) when (ex is AuthenticationException or IOException or OperationCanceledException)
         {
             // Most often the client doesn't trust the HLCacher CA, or pins the real certificate.
-            _logger.LogInformation("Client {Device} rejected the intercepted handshake for {Host}: {Message}", device.Id, host, ex.Message);
+            // A cancel is either our timeout (a stuck client: not learned) or the client hanging up mid-handshake.
+            var outcome = ex is OperationCanceledException
+                ? connection.ConnectionClosed.IsCancellationRequested ? HandshakeOutcome.Dropped : HandshakeOutcome.Failed
+                : PinningDetector.Classify(ex);
+            _logger.LogInformation("Client {Device} failed the intercepted handshake for {Host} ({Outcome}): {Message}",
+                device.Id, host, outcome, ex.InnerException?.InnerException?.Message ?? ex.InnerException?.Message ?? ex.Message);
+            var validation = outcome switch
+            {
+                HandshakeOutcome.Rejected => ClientRejected,
+                HandshakeOutcome.Dropped => ClientDropped,
+                _ => ClientHandshakeFailed,
+            };
             Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started,
-                session with { Validation = ClientRejected }, CacheResults.Intercept);
+                session with { Validation = validation }, CacheResults.Intercept);
+            await _pinning.ReportAsync(device, host, outcome);
             return true;
         }
 
-        connection.Features.Set(new InterceptedTls(host, port, device, session));
+        var handshakeDone = Stopwatch.GetTimestamp();
+        var intercepted = new InterceptedTls(host, port, device, session);
+        connection.Features.Set(intercepted);
         connection.Transport = new DuplexPipe(PipeReader.Create(ssl), PipeWriter.Create(ssl));
         try
         {
@@ -357,6 +383,19 @@ public sealed class ConnectTunnel
         finally
         {
             connection.Transport = original;
+        }
+
+        // Clients that check pins after the handshake (OkHttp, .NET, many mobile apps) finish it and then hang up
+        // straight away. A connection left idle and closed later is just an unused preconnect.
+        if (intercepted.Requests > 0)
+        {
+            await _pinning.ReportAsync(device, host, HandshakeOutcome.Success);
+        }
+        else if (Stopwatch.GetElapsedTime(handshakeDone) < TimeSpan.FromSeconds(_options.Tls.Detection.SilentCloseSeconds))
+        {
+            Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started,
+                session with { Validation = ClientClosed }, CacheResults.Intercept);
+            await _pinning.ReportAsync(device, host, HandshakeOutcome.SilentClose);
         }
 
         return true;
