@@ -147,4 +147,34 @@ public sealed class TlsOptions
 
     /// <summary>How long a host's certificate on record counts as current before it is probed again.</summary>
     public int ProbeIntervalHours { get; set; } = 24;
+
+    /// <summary>Add hosts whose clients refuse HLCacher's certificate (pinning) to the passthrough list automatically.</summary>
+    public bool AutoPassthrough { get; set; } = true;
+
+    /// <summary>Seed list categories to use (Apple, Google, Microsoft, Messaging, Security). Null: all of them.</summary>
+    public string[]? SeedCategories { get; set; }
+
+    /// <summary>Days before a learned passthrough entry expires and the host is intercepted again. 0: never.</summary>
+    public int LearnedExpiryDays { get; set; }
+
+    public PinningDetectionOptions Detection { get; set; } = new();
+}
+
+/// <summary>Thresholds for learning pinned hosts; see docs/TLS-INTERCEPTION.md, "Learning rule".</summary>
+public sealed class PinningDetectionOptions
+{
+    /// <summary>How far back handshake failures count.</summary>
+    public int WindowMinutes { get; set; } = 10;
+
+    /// <summary>Rejected or dropped handshakes, per device and host, that make the host passthrough.</summary>
+    public int RejectThreshold { get; set; } = 2;
+
+    /// <summary>Silent closes (handshake done, no request) per device and host that make the host passthrough.</summary>
+    public int SilentCloseThreshold { get; set; } = 3;
+
+    /// <summary>A connection closed within this many seconds of the handshake, with no request, is a silent close.</summary>
+    public int SilentCloseSeconds { get; set; } = 3;
+
+    /// <summary>Failures on this many hosts, with no successful request ever, mark a device as not trusting the CA.</summary>
+    public int UntrustedDeviceHosts { get; set; } = 5;
 }

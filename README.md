@@ -182,6 +182,17 @@ Docker Desktop and OrbStack). To tell devices apart, use either of these:
 With host networking or macvlan HLCacher sees real addresses, and you can
 also set modes per IP or per network.
 
+Apps that pin their certificates refuse HLCacher's. The passthrough list
+starts with known pinned hosts (Apple, Google Play/FCM, Microsoft sign-in,
+messaging apps, password managers; trim with `HLCacher__Tls__SeedCategories`).
+On top of that HLCacher learns: when a client rejects or drops the handshake
+twice for a host, or closes three connections without a request, within 10
+minutes, the host is added to the list as **Learned**. The first attempt or
+two fail; the retry is tunnelled. A device that fails on 5 hosts and has never
+completed a request is marked as not trusting the CA instead, and all its
+HTTPS is tunnelled until you press **Retry** on the Devices page. Turn
+learning off with `HLCacher__Tls__AutoPassthrough=false`.
+
 ## Develop
 
 ```sh

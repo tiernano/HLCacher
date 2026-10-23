@@ -1,5 +1,6 @@
 using HLCacher.Analytics;
 using HLCacher.Caching;
+using HLCacher.Caching.Blobs;
 using HLCacher.Storage;
 
 namespace HLCacher.Tests;
@@ -13,7 +14,12 @@ public sealed class RequestSearchTests : IDisposable
     public RequestSearchTests()
     {
         _db = new Database(Path.Combine(_root, "test.db"));
-        _queries = new AnalyticsQueries(_db, new CacheStore(_db, Path.Combine(_root, "cache"), TimeProvider.System), TimeProvider.System);
+        var options = Microsoft.Extensions.Options.Options.Create(new HLCacher.Configuration.HLCacherOptions { DataPath = _root });
+        _queries = new AnalyticsQueries(
+            _db,
+            new CacheStore(_db, new LocalBlobStore(Path.Combine(_root, "cache")), TimeProvider.System),
+            new CacheSettingsStore(_db, options),
+            TimeProvider.System);
         Insert("deb.debian.org", "http://deb.debian.org/debian/dists/trixie/InRelease");
         Insert("registry-1.docker.io", "https://registry-1.docker.io/v2/library/nginx/manifests/latest");
         Insert("example.com", "http://example.com/100%_done");

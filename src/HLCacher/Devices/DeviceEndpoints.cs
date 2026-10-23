@@ -15,6 +15,8 @@ public static class DeviceEndpoints
 
     public sealed record SetDefaultModeRequest(TlsMode Mode);
 
+    public sealed record UpdatePassthroughRequest(bool? Enabled, bool Keep);
+
     public static void MapDeviceApi(this IEndpointRouteBuilder app)
     {
         // The public CA certificate, for clients to install. The key is never served.
@@ -35,6 +37,10 @@ public static class DeviceEndpoints
             {
                 tls.Enabled,
                 DefaultMode = devices.DefaultMode,
+                tls.AutoPassthrough,
+                tls.SeedCategories,
+                tls.LearnedExpiryDays,
+                tls.Detection,
                 ProfilePorts = tls.ProfilePorts.Select(p => new { Port = p.Key, Mode = p.Value }),
                 ProxyPort = options.Value.ProxyPort,
                 Ca = certificate is null ? null : new
@@ -94,16 +100,34 @@ public static class DeviceEndpoints
         api.MapDelete("/devices/rules/{id:long}", async (long id, DeviceStore devices, CancellationToken ct) =>
             await devices.DeleteRuleAsync(id, ct) ? Results.NoContent() : Results.NotFound());
 
-        MapHostList(api, "/tls/allowlist", (d, ct) => d.ListAllowlistAsync(ct), (d, r, n, ct) => d.AddAllowlistAsync(r, n, ct),
+        // Forget that a device doesn't trust the CA (after installing it), so its HTTPS is decrypted again.
+        api.MapPost("/devices/{id}/retry", async (string id, DeviceStore devices, CancellationToken ct) =>
+        {
+            if (devices.CaStateOf(id) == CaStates.Unknown)
+            {
+                return Results.NotFound();
+            }
+
+            await devices.SetCaStateAsync(id, CaStates.Unknown, ct);
+            return Results.NoContent();
+        });
+
+        MapHostList(api, "/tls/allowlist", async (d, ct) => await d.ListAllowlistAsync(ct), (d, r, n, ct) => d.AddAllowlistAsync(r, n, ct),
             (d, id, ct) => d.DeleteAllowlistAsync(id, ct));
-        MapHostList(api, "/tls/passthrough", (d, ct) => d.ListPassthroughAsync(ct), (d, r, n, ct) => d.AddPassthroughAsync(r, n, ct),
+        MapHostList(api, "/tls/passthrough", async (d, ct) => await d.ListPassthroughAsync(ct), (d, r, n, ct) => d.AddPassthroughAsync(r, n, ct),
             (d, id, ct) => d.DeletePassthroughAsync(id, ct));
+
+        api.MapPut("/tls/passthrough/{id:long}", async (long id, UpdatePassthroughRequest request, DeviceStore devices, CancellationToken ct) =>
+            await devices.UpdatePassthroughAsync(id, request.Enabled, request.Keep, ct) ? Results.NoContent() : Results.NotFound());
+
+        // Recent failed handshakes still below the learning threshold, for adding a host by hand.
+        api.MapGet("/tls/suspects", (PinningDetector pinning) => pinning.Suspects());
     }
 
     private static void MapHostList(
         RouteGroupBuilder api,
         string path,
-        Func<DeviceStore, CancellationToken, Task<IReadOnlyList<HostListEntry>>> list,
+        Func<DeviceStore, CancellationToken, Task<object>> list,
         Func<DeviceStore, BypassRule, string?, CancellationToken, Task<HostListEntry?>> add,
         Func<DeviceStore, long, CancellationToken, Task<bool>> delete)
     {

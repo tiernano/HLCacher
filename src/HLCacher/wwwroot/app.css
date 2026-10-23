@@ -191,6 +191,8 @@ button.primary { border: 1px solid var(--accent); background: var(--accent); col
 .error { color: var(--series-miss); margin: 0 0 12px; font-size: 13px; }
 
 tr.clickable { cursor: pointer; }
+tr.inactive td { opacity: 0.6; }
+td.actions { white-space: nowrap; }
 tr.clickable:hover td { background: var(--grid); }
 .badge.tls-ok { border-color: var(--series-hit); }
 .badge.tls-bad { border-color: var(--series-miss); color: var(--series-miss); }

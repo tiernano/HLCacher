@@ -36,6 +36,37 @@ public sealed record DeviceRule(long Id, string Network, string? Name, TlsMode M
 
 public sealed record HostListEntry(long Id, string Pattern, string? Note, string Source, DateTimeOffset CreatedAt);
 
+/// <param name="Source">seed, manual or learned.</param>
+/// <param name="Devices">For learned entries, the devices whose failed handshakes taught it.</param>
+/// <param name="Active">Enabled, in an enabled seed category and not expired: connections to it are tunnelled.</param>
+public sealed record PassthroughEntry(
+    long Id,
+    string Pattern,
+    string Source,
+    string? Category,
+    string? Reason,
+    IReadOnlyList<string> Devices,
+    bool Enabled,
+    bool Active,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset LastSeen,
+    DateTimeOffset? ExpiresAt);
+
+/// <summary>Whether a device trusts the HLCacher CA, as far as its handshakes show.</summary>
+public static class CaStates
+{
+    public const string Unknown = "unknown";
+    public const string Trusted = "trusted";
+    public const string Untrusted = "untrusted";
+}
+
+public static class PassthroughSources
+{
+    public const string Seed = "seed";
+    public const string Manual = "manual";
+    public const string Learned = "learned";
+}
+
 /// <summary>
 /// Devices seen through the proxy, their TLS modes, the IP rules, the default mode, and the two host lists
 /// (interception allowlist, passthrough). Lookups on the connection path use an in-memory snapshot that is
@@ -58,6 +89,7 @@ public sealed class DeviceStore
         _db = db;
         _time = time;
         _options = options.Value.Tls;
+        SeedPassthrough();
         Reload();
     }
 
@@ -66,6 +98,9 @@ public sealed class DeviceStore
     public bool IsAllowlisted(string host) => _snapshot.Allowlist.Matches(host);
 
     public bool IsPassthrough(string host) => _snapshot.Passthrough.Matches(host);
+
+    public string CaStateOf(string deviceId) =>
+        _snapshot.CaStates.TryGetValue(deviceId, out var state) ? state : CaStates.Unknown;
 
     /// <summary>
     /// Identifies the device and its mode, in order: proxy username, profile port, client IP. For the mode, an
@@ -243,8 +278,39 @@ public sealed class DeviceStore
     public Task<IReadOnlyList<HostListEntry>> ListAllowlistAsync(CancellationToken ct = default) =>
         ListHostsAsync("SELECT id, pattern, note, 'manual', created_at FROM tls_intercept_hosts ORDER BY pattern", ct);
 
-    public Task<IReadOnlyList<HostListEntry>> ListPassthroughAsync(CancellationToken ct = default) =>
-        ListHostsAsync("SELECT id, pattern, reason, source, created_at FROM tls_passthrough WHERE enabled = 1 ORDER BY pattern", ct);
+    public async Task<IReadOnlyList<PassthroughEntry>> ListPassthroughAsync(CancellationToken ct = default)
+    {
+        var now = _time.GetUtcNow();
+        await using var connection = _db.Open();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, pattern, source, category, reason, devices, enabled, created_at, last_seen, expires_at
+            FROM tls_passthrough ORDER BY source = 'seed', pattern
+            """;
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var entries = new List<PassthroughEntry>();
+        while (await reader.ReadAsync(ct))
+        {
+            var source = reader.GetString(2);
+            var category = reader.GetNullableString(3);
+            var enabled = reader.GetInt64(6) != 0;
+            DateTimeOffset? expires = reader.IsDBNull(9) ? null : Database.FromUnixMs(reader.GetInt64(9));
+            entries.Add(new PassthroughEntry(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                source,
+                category,
+                reader.GetNullableString(4),
+                ParseDevices(reader.GetNullableString(5)),
+                enabled,
+                enabled && IsActive(source, category, expires, now),
+                Database.FromUnixMs(reader.GetInt64(7)),
+                Database.FromUnixMs(reader.GetInt64(8)),
+                expires));
+        }
+
+        return entries;
+    }
 
     public Task<HostListEntry?> AddAllowlistAsync(BypassRule rule, string? note, CancellationToken ct = default) =>
         AddHostAsync("""
@@ -255,13 +321,146 @@ public sealed class DeviceStore
     public Task<HostListEntry?> AddPassthroughAsync(BypassRule rule, string? note, CancellationToken ct = default) =>
         AddHostAsync("""
             INSERT INTO tls_passthrough (pattern, source, reason, created_at, last_seen) VALUES ($pattern, 'manual', $note, $now, $now)
-            ON CONFLICT (pattern) DO UPDATE SET enabled = 1, source = 'manual', reason = COALESCE(excluded.reason, reason)
+            ON CONFLICT (pattern) DO UPDATE SET enabled = 1, expires_at = NULL,
+                source = CASE WHEN source = 'learned' THEN 'manual' ELSE source END, reason = COALESCE(excluded.reason, reason)
             RETURNING id
             """, rule, note, ct);
 
     public Task<bool> DeleteAllowlistAsync(long id, CancellationToken ct = default) => DeleteAsync("tls_intercept_hosts", id, ct);
 
-    public Task<bool> DeletePassthroughAsync(long id, CancellationToken ct = default) => DeleteAsync("tls_passthrough", id, ct);
+    /// <summary>
+    /// Removes a passthrough entry. Seeded entries are disabled instead, so the next start doesn't add them back.
+    /// </summary>
+    public async Task<bool> DeletePassthroughAsync(long id, CancellationToken ct = default)
+    {
+        bool changed;
+        await using (var connection = _db.Open())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                UPDATE tls_passthrough SET enabled = 0 WHERE id = $id AND source = 'seed';
+                DELETE FROM tls_passthrough WHERE id = $id AND source <> 'seed';
+                """;
+            command.With("$id", id);
+            changed = await command.ExecuteNonQueryAsync(ct) > 0;
+        }
+
+        Reload();
+        return changed;
+    }
+
+    /// <summary>Turns a passthrough entry on or off, and/or keeps a learned entry for good (it becomes manual).</summary>
+    public async Task<bool> UpdatePassthroughAsync(long id, bool? enabled, bool keep, CancellationToken ct = default)
+    {
+        bool changed;
+        await using (var connection = _db.Open())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                UPDATE tls_passthrough SET
+                    enabled = COALESCE($enabled, enabled),
+                    source = CASE WHEN $keep AND source = 'learned' THEN 'manual' ELSE source END,
+                    expires_at = CASE WHEN $keep THEN NULL ELSE expires_at END
+                WHERE id = $id
+                """;
+            command.With("$id", id).With("$enabled", enabled).With("$keep", keep);
+            changed = await command.ExecuteNonQueryAsync(ct) > 0;
+        }
+
+        Reload();
+        return changed;
+    }
+
+    /// <summary>
+    /// Adds a host whose clients refused HLCacher's certificate, or notes another device on an existing entry.
+    /// An entry the user disabled is turned back on: the host is evidently still pinned.
+    /// </summary>
+    public async Task LearnPassthroughAsync(string host, string reason, string deviceId, CancellationToken ct = default)
+    {
+        if (!BypassRule.TryParse(host, out var rule, out _))
+        {
+            return;
+        }
+
+        var now = _time.GetUtcNow();
+        long? expires = _options.LearnedExpiryDays > 0 ? Database.ToUnixMs(now.AddDays(_options.LearnedExpiryDays)) : null;
+        await using (var connection = _db.Open())
+        {
+            string? devicesJson = null;
+            await using (var read = connection.CreateCommand())
+            {
+                read.CommandText = "SELECT devices FROM tls_passthrough WHERE pattern = $pattern";
+                read.With("$pattern", rule.Pattern);
+                devicesJson = await read.ExecuteScalarAsync(ct) as string;
+            }
+
+            var devices = ParseDevices(devicesJson).ToList();
+            if (!devices.Contains(deviceId))
+            {
+                devices.Add(deviceId);
+            }
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO tls_passthrough (pattern, source, reason, devices, created_at, last_seen, expires_at)
+                VALUES ($pattern, 'learned', $reason, $devices, $now, $now, $expires)
+                ON CONFLICT (pattern) DO UPDATE SET
+                    enabled = 1,
+                    devices = excluded.devices,
+                    last_seen = excluded.last_seen,
+                    reason = CASE WHEN source = 'learned' THEN excluded.reason ELSE reason END,
+                    expires_at = CASE WHEN source = 'learned' THEN excluded.expires_at ELSE expires_at END
+                """;
+            command.With("$pattern", rule.Pattern)
+                .With("$reason", reason)
+                .With("$devices", System.Text.Json.JsonSerializer.Serialize(devices))
+                .With("$now", Database.ToUnixMs(now))
+                .With("$expires", expires);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        Reload();
+    }
+
+    /// <summary>
+    /// Removes the entries learned since a time from this device alone: used when the device turns out not to
+    /// trust the CA at all, so its failures said nothing about pinning.
+    /// </summary>
+    public async Task<int> RollBackLearnedAsync(string deviceId, DateTimeOffset since, CancellationToken ct = default)
+    {
+        int removed;
+        await using (var connection = _db.Open())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                DELETE FROM tls_passthrough
+                WHERE source = 'learned' AND devices = $devices AND created_at >= $since
+                """;
+            command.With("$devices", System.Text.Json.JsonSerializer.Serialize(new[] { deviceId }))
+                .With("$since", Database.ToUnixMs(since));
+            removed = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        Reload();
+        return removed;
+    }
+
+    public async Task SetCaStateAsync(string deviceId, string state, CancellationToken ct = default)
+    {
+        var now = Database.ToUnixMs(_time.GetUtcNow());
+        await using (var connection = _db.Open())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO devices (id, ca_state, first_seen, last_seen) VALUES ($id, $state, $now, $now)
+                ON CONFLICT (id) DO UPDATE SET ca_state = excluded.ca_state
+                """;
+            command.With("$id", deviceId).With("$state", state).With("$now", now);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        Reload();
+    }
 
     /// <summary>Rebuilds the in-memory snapshot from the database.</summary>
     public void Reload()
@@ -269,13 +468,35 @@ public sealed class DeviceStore
         using var connection = _db.Open();
 
         var modes = new Dictionary<string, TlsMode?>(StringComparer.OrdinalIgnoreCase);
+        var caStates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT id, tls_mode FROM devices WHERE tls_mode IS NOT NULL";
+            command.CommandText = "SELECT id, tls_mode, ca_state FROM devices WHERE tls_mode IS NOT NULL OR ca_state <> 'unknown'";
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                modes[reader.GetString(0)] = ParseMode(reader.GetString(1));
+                if (ParseMode(reader.GetNullableString(1)) is { } mode)
+                {
+                    modes[reader.GetString(0)] = mode;
+                }
+
+                caStates[reader.GetString(0)] = reader.GetString(2);
+            }
+        }
+
+        var now = _time.GetUtcNow();
+        var passthrough = new List<string>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT pattern, source, category, expires_at FROM tls_passthrough WHERE enabled = 1";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var expires = reader.IsDBNull(3) ? (DateTimeOffset?)null : Database.FromUnixMs(reader.GetInt64(3));
+                if (IsActive(reader.GetString(1), reader.GetNullableString(2), expires, now))
+                {
+                    passthrough.Add(reader.GetString(0));
+                }
             }
         }
 
@@ -310,7 +531,8 @@ public sealed class DeviceStore
             modes,
             rules,
             HostMatcher.FromPatterns(ReadPatterns(connection, "SELECT pattern FROM tls_intercept_hosts")),
-            HostMatcher.FromPatterns(ReadPatterns(connection, "SELECT pattern FROM tls_passthrough WHERE enabled = 1")),
+            HostMatcher.FromPatterns(passthrough),
+            caStates,
             defaultMode);
     }
 
@@ -340,6 +562,68 @@ public sealed class DeviceStore
         _ when id.StartsWith("ip:", StringComparison.Ordinal) => Resolve(null, 0, id[3..]),
         _ => Resolve(null, 0, lastIp),
     };
+
+    private bool IsActive(string source, string? category, DateTimeOffset? expires, DateTimeOffset now) =>
+        (expires is null || expires > now) &&
+        (source != PassthroughSources.Seed || _options.SeedCategories is null ||
+            _options.SeedCategories.Contains(category, StringComparer.OrdinalIgnoreCase));
+
+    private static IReadOnlyList<string> ParseDevices(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<string[]>(json) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Adds the shipped seed list (Tls/passthrough-seeds.json) to the passthrough table. Existing patterns are
+    /// left alone, so an entry the user disabled or changed stays that way.
+    /// </summary>
+    private void SeedPassthrough()
+    {
+        using var stream = typeof(DeviceStore).Assembly.GetManifestResourceStream("passthrough-seeds.json");
+        if (stream is null)
+        {
+            return;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(stream);
+        var now = Database.ToUnixMs(_time.GetUtcNow());
+        using var connection = _db.Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (var category in document.RootElement.EnumerateObject().Where(c => c.Value.ValueKind == System.Text.Json.JsonValueKind.Array))
+        {
+            foreach (var pattern in category.Value.EnumerateArray().Select(p => p.GetString()))
+            {
+                if (!BypassRule.TryParse(pattern, out var rule, out _))
+                {
+                    continue;
+                }
+
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO tls_passthrough (pattern, source, category, reason, created_at, last_seen)
+                    VALUES ($pattern, 'seed', $category, 'known to pin certificates', $now, $now)
+                    ON CONFLICT (pattern) DO NOTHING
+                    """;
+                command.With("$pattern", rule.Pattern).With("$category", category.Name).With("$now", now);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        transaction.Commit();
+    }
 
     private static TlsMode? ParseMode(string? value) =>
         Enum.TryParse<TlsMode>(value, ignoreCase: true, out var mode) ? mode : null;
@@ -431,10 +715,11 @@ public sealed class DeviceStore
         IReadOnlyList<(uint Network, uint Mask, DeviceRule Rule)> Rules,
         HostMatcher Allowlist,
         HostMatcher Passthrough,
+        IReadOnlyDictionary<string, string> CaStates,
         TlsMode DefaultMode)
     {
         public static readonly Snapshot Empty = new(
-            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, TlsMode.Off);
+            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, new Dictionary<string, string>(), TlsMode.Off);
 
         public DeviceRule? RuleFor(string ip)
         {

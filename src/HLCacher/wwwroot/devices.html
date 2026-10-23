@@ -62,8 +62,8 @@
 
     <section class="card">
       <div class="card-head"><h2>Devices</h2><span class="muted">New devices appear after their first request</span></div>
-      <div class="scroll"><table id="devices"><thead><tr><th>Device</th><th>Name</th><th>Mode</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
-      <p class="help">A device is a proxy username (<code>user:</code>), a profile port (<code>port:</code>) or a client address (<code>ip:</code>). "Default" follows the profile port, then IP rules, then the default mode.</p>
+      <div class="scroll"><table id="devices"><thead><tr><th>Device</th><th>Name</th><th>Mode</th><th>CA</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="help">A device is a proxy username (<code>user:</code>), a profile port (<code>port:</code>) or a client address (<code>ip:</code>). "Default" follows the profile port, then IP rules, then the default mode. A device that fails the handshake on many hosts and has never completed a request is marked as not trusting the CA, and its HTTPS is tunnelled until you press Retry.</p>
     </section>
 
     <section class="card">
@@ -95,14 +95,27 @@
     </section>
 
     <section class="card">
-      <h2>Passthrough</h2>
+      <div class="card-head"><h2>Passthrough</h2><span class="muted" id="pass-count"></span></div>
       <p class="help">Hosts that are never decrypted, whatever the device's mode: apps that pin their certificates, banking, anything private. They still go through HLCacher as a tunnel and are logged. (Hosts on the <a href="/bypass.html">proxy bypass</a> list skip HLCacher entirely.)</p>
+      <p class="help" id="learning-note"></p>
       <form id="add-pass" class="add-form" autocomplete="off">
         <input name="pattern" placeholder="host or *.domain" aria-label="Pattern" required>
         <input name="note" placeholder="Reason (optional)" aria-label="Reason">
         <button type="submit" class="primary">Add</button>
       </form>
-      <div class="scroll"><table id="passthrough"><thead><tr><th>Pattern</th><th>Reason</th><th>Source</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div class="filters" role="group" aria-label="Show">
+        <button class="chip" data-pass-filter="" aria-pressed="true">All</button>
+        <button class="chip" data-pass-filter="learned" aria-pressed="false">Learned</button>
+        <button class="chip" data-pass-filter="manual" aria-pressed="false">Manual</button>
+        <button class="chip" data-pass-filter="seed" aria-pressed="false">Seeded</button>
+      </div>
+      <div class="scroll"><table id="passthrough"><thead><tr><th>Pattern</th><th>Source</th><th>Reason</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Recent handshake failures</h2>
+      <p class="help">Clients that refused HLCacher's certificate in the last few minutes but haven't crossed the learning threshold yet. If an app is broken right now, add its host here instead of waiting.</p>
+      <div class="scroll"><table id="suspects"><thead><tr><th>Host</th><th>Device</th><th>Failures</th><th>Last</th><th></th></tr></thead><tbody></tbody></table></div>
     </section>
   </main>
 

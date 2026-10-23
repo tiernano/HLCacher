@@ -64,6 +64,7 @@ builder.Services.AddSingleton<BypassStore>();
 builder.Services.AddSingleton<TlsStore>();
 builder.Services.AddSingleton<DeviceStore>();
 builder.Services.AddSingleton<TlsInterceptor>();
+builder.Services.AddSingleton<PinningDetector>();
 builder.Services.AddSingleton<CertificateAuthority>();
 builder.Services.AddSingleton<CertificateProbe>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateProbe>());
