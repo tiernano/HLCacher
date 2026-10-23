@@ -1,0 +1,117 @@
+# CLAUDE.md
+
+Notes for Claude Code working on HLCacher. Read this first, then
+[docs/HANDOFF.md](docs/HANDOFF.md) for the current state and what's next.
+
+## What this is
+
+A homelab caching proxy: one .NET 10 ASP.NET Core app in one Docker container.
+
+- **Proxy port 3128**: forward HTTP proxy. Plain HTTP is cached; HTTPS
+  (`CONNECT`) is tunnelled and logged, or decrypted and cached for devices
+  with TLS interception on (opt-in, `HLCacher__Tls__Enabled=true`).
+- **Web port 8080**: dashboard (static files in `wwwroot`), JSON API under
+  `/api/...`, Docker registry mirror (`/v2/...`), GitHub mirror
+  (`/github/...`, `/github-raw/...`), PAC file (`/proxy.pac`, `/wpad.dat`),
+  CA download (`/ca.crt`, `/ca.mobileconfig`).
+- Every request is logged to SQLite and shown on the dashboard.
+
+Background and rationale: [docs/PLAN.md](docs/PLAN.md) (architecture) and
+[docs/TLS-INTERCEPTION.md](docs/TLS-INTERCEPTION.md) (TLS design, phases
+T0–T3). User-facing setup lives in [README.md](README.md).
+
+## Layout
+
+```
+src/HLCacher/
+  Program.cs          Kestrel listeners, DI, endpoint mapping
+  Proxy/              ForwardProxyMiddleware (proxy port), ConnectTunnel (CONNECT + TLS hand-off)
+  Caching/            CachingFetcher (shared by every path), CachePolicy, CacheStore, eviction,
+                      runtime settings; Blobs/ = IBlobStore with Local and S3 backends
+  Storage/Database.cs SQLite schema; new columns are added by an ALTER TABLE helper on startup
+  Analytics/          RequestLogger (background queue), dashboard queries + endpoints
+  Upstreams/          Docker registry and GitHub pull-through
+  Pac/                PAC generator and bypass list
+  Tls/                handshake observer, certificate probe, CA + leaf minting, TlsInterceptor
+                      (incl. Http2Pipeline), PinningDetector, passthrough-seeds.json
+  Devices/            device identification (proxy username, profile ports, IP rules), modes, Apple profile
+  wwwroot/            dashboard pages: index, settings, bypass, devices, certificates (plain HTML/JS, no build step)
+tests/HLCacher.Tests/ xunit tests; S3BlobStoreTests need a real Garage (tests/garage/run-garage.sh)
+```
+
+## Build, test, run
+
+```sh
+dotnet build
+dotnet test
+HLCacher__DataPath=./data HLCacher__ProxyPort=13128 HLCacher__WebPort=18080 \
+  dotnet run --project src/HLCacher
+docker compose up -d --build   # the real thing; data in the hlcacher-data volume
+```
+
+- Run from the repo root with `--project` (or from `src/HLCacher`) so
+  `wwwroot` is found.
+- To try interception locally add `HLCacher__Tls__Enabled=true`, then use
+  `curl -x http://me@localhost:13128 --cacert data/ca/ca.crt https://...`
+  after setting device `user:me` to **All** on the Devices page.
+- `HLCacher__AllowLoopbackTargets=true` lets the proxy reach localhost (only
+  for local testing; by default loopback targets get a 502).
+- CI (`.github/workflows/ci.yml`): `build` (build + all tests), `s3` (Garage
+  integration tests), `docker` (image build). Keep all three green.
+
+### On Tiernan's Mac
+
+Tiernan runs it with OrbStack (`docker compose`) and points the macOS system
+proxy (or the PAC file) at it. Two gotchas:
+
+- **OrbStack's own proxy setting must be off** (Settings → Network → Proxy).
+  Otherwise HLCacher's upstream traffic loops back into itself and every
+  CONNECT fails with "Connection refused". Check this first for any
+  "everything is refused" report.
+- Docker NAT makes every client look like one IP, so devices are told apart
+  by proxy username (`http://name@host:3128`) or profile ports, not by IP.
+
+### In a cloud container
+
+No dotnet by default. `apt-get install -y dotnet-sdk-10.0` works (the
+dot.net install script is blocked by the egress proxy). `dockerd` has to be
+started by hand; Docker Hub pulls of `dxflrs/garage` work, `minio/minio`
+does not.
+
+## Decisions to respect
+
+- HTTPS is tunnelled by default. Interception is opt-in per device (modes
+  Off / Allowlist / All, default Off), only possible when `Tls:Enabled` is
+  set in config, and only for clients that trust the HLCacher CA.
+- Upstream certificates are always validated; if validation fails the
+  connection is tunnelled so the client sees the real cert. No "ignore
+  upstream errors" switch.
+- Requests with `Authorization` or cookies are never cached. The request log
+  stores URL and metadata only, never bodies or headers, including for
+  decrypted traffic.
+- The CA key stays in `/data/ca` (0600) and is never served.
+- No dashboard login for now (Tiernan's call). Don't add auth unless asked.
+- The PAC bypass list and the TLS passthrough list are separate things.
+  The proxy itself doesn't enforce the bypass list; it only shapes PAC clients.
+- Learned passthrough entries are host-wide and kept forever by default
+  (`Tls:LearnedExpiryDays` to expire).
+- Storage: SQLite (cache index + request log) plus a blob store. Local disk
+  is the default; S3 (Garage/MinIO) is optional. New backends go behind
+  `IBlobStore`. Dashboard-saved settings override config until reset.
+
+## Conventions
+
+- Match the surrounding code: file-scoped namespaces, `sealed` classes,
+  minimal APIs grouped in static `Map...()` extension methods per feature
+  (`MapPac`, `MapDashboardApi`, ...), sparse comments
+  that explain why.
+- Schema changes: add to the `CREATE TABLE IF NOT EXISTS` script and, for
+  existing databases, to the `AddedColumns` list in `Database.cs`. No migrations
+  framework.
+- Dashboard is plain HTML/JS/CSS served with `Cache-Control: no-cache`; no
+  bundler. Support light and dark themes like the existing pages.
+- Update README.md for anything user-visible (new env var, client setup) and
+  the design docs when a decision changes or a phase lands.
+- Work on a branch and open a PR to `main`; Tiernan merges. Commit messages
+  are short imperative summaries ("Speak HTTP/2 to clients on decrypted
+  connections").
