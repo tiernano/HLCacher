@@ -305,7 +305,7 @@ public sealed class TlsTests : IDisposable
                                 EnabledSslProtocols = protocols,
                                 ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
                             });
-                            await ssl.ReadAsync(new byte[1]);
+                            _ = await ssl.ReadAsync(new byte[1]);
                         }
                         catch (Exception ex) when (ex is IOException or AuthenticationException)
                         {

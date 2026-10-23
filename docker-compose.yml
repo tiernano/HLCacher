@@ -7,6 +7,7 @@ services:
     ports:
       - "3128:3128" # forward HTTP proxy
       - "8080:8080" # dashboard, API, registry and GitHub mirrors
+      # - "3129:3129" # TLS profile port, with HLCacher__Tls__ProfilePorts__3129 below
     volumes:
       - hlcacher-data:/data
     environment:
@@ -14,6 +15,9 @@ services:
       # HLCacher__Registry__Username: ""
       # HLCacher__Registry__Password: ""
       # HLCacher__GitHub__Token: ""
+      # HTTPS interception (see README): creates a CA in /data/ca; modes are set per device in the dashboard.
+      # HLCacher__Tls__Enabled: "true"
+      # HLCacher__Tls__ProfilePorts__3129: "All"
 
 volumes:
   hlcacher-data:

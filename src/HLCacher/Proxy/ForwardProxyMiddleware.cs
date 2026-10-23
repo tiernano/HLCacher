@@ -1,6 +1,8 @@
 using HLCacher.Analytics;
 using HLCacher.Caching;
 using HLCacher.Configuration;
+using HLCacher.Devices;
+using HLCacher.Tls;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
@@ -8,16 +10,21 @@ using Microsoft.Net.Http.Headers;
 namespace HLCacher.Proxy;
 
 /// <summary>
-/// Handles plain-HTTP forward proxy requests (absolute-form, e.g. <c>GET http://host/path HTTP/1.1</c>).
+/// Handles plain-HTTP forward proxy requests (absolute-form, e.g. <c>GET http://host/path HTTP/1.1</c>), and the
+/// requests inside an intercepted HTTPS connection (origin-form, <c>GET /path</c>, for the host the CONNECT named).
 /// CONNECT requests never get here; <see cref="ConnectTunnel"/> takes them at the connection level.
 /// </summary>
 public sealed class ForwardProxyMiddleware
 {
     public const string HttpClientName = "proxy";
 
+    /// <summary>HttpContext.Items key holding the device id, read by the request log.</summary>
+    public const string DeviceItem = "hlcacher.device";
+
     private readonly CachingFetcher _fetcher;
     private readonly IHttpClientFactory _clients;
     private readonly RequestLogger _requestLog;
+    private readonly DeviceStore _devices;
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
 
@@ -26,12 +33,14 @@ public sealed class ForwardProxyMiddleware
         CachingFetcher fetcher,
         IHttpClientFactory clients,
         RequestLogger requestLog,
+        DeviceStore devices,
         IOptions<HLCacherOptions> options,
         TimeProvider time)
     {
         _fetcher = fetcher;
         _clients = clients;
         _requestLog = requestLog;
+        _devices = devices;
         _options = options.Value;
         _time = time;
     }
@@ -39,7 +48,36 @@ public sealed class ForwardProxyMiddleware
     public async Task InvokeAsync(HttpContext context)
     {
         var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
-        if (!Uri.TryCreate(rawTarget, UriKind.Absolute, out var target) || target.Scheme != Uri.UriSchemeHttp)
+        var intercepted = context.Features.Get<InterceptedTls>();
+        Uri? target;
+        string source;
+        if (intercepted is not null)
+        {
+            // Always the host the client CONNECTed to and HLCacher checked, whatever the Host header says.
+            source = Sources.Intercept;
+            context.Items[DeviceItem] = intercepted.Device.Id;
+            if (rawTarget is null || !rawTarget.StartsWith('/') || !Uri.TryCreate(intercepted.BaseUri, rawTarget, out target))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+        }
+        else
+        {
+            source = Sources.Proxy;
+            var device = _devices.Resolve(
+                ProxyUser.FromHeader(context.Request.Headers[HeaderNames.ProxyAuthorization]),
+                context.Connection.LocalPort,
+                CachingFetcher.ClientIp(context));
+            _devices.Touch(device);
+            context.Items[DeviceItem] = device.Id;
+            if (!Uri.TryCreate(rawTarget, UriKind.Absolute, out target))
+            {
+                target = null;
+            }
+        }
+
+        if (target is null || (intercepted is null && target.Scheme != Uri.UriSchemeHttp))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsync(
@@ -53,8 +91,9 @@ public sealed class ForwardProxyMiddleware
             context.Response.StatusCode = StatusCodes.Status502BadGateway;
             await context.Response.WriteAsync(ProxyTargets.LoopbackMessage);
             _requestLog.Log(new RequestLogEntry(
-                _time.GetUtcNow(), Sources.Proxy, CachingFetcher.ClientIp(context), context.Request.Method, target.Host,
-                target.ToString(), StatusCodes.Status502BadGateway, CacheResults.Error, TrafficCategory.Generic, 0, 0, 0, null));
+                _time.GetUtcNow(), source, CachingFetcher.ClientIp(context), context.Request.Method, target.Host,
+                target.ToString(), StatusCodes.Status502BadGateway, CacheResults.Error, TrafficCategory.Generic, 0, 0, 0, null,
+                Device: context.Items[DeviceItem] as string));
             return;
         }
 
@@ -75,7 +114,7 @@ public sealed class ForwardProxyMiddleware
             CacheKeyFor(target),
             target,
             rule,
-            Sources.Proxy,
+            source,
             (method, forCacheFill) => CreateRequest(context, target, method, forCacheFill),
             (message, ct) => client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct));
 
