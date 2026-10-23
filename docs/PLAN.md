@@ -227,7 +227,8 @@ variables with `HLCacher__` prefix):
    more registries and package ecosystems (npm, PyPI, NuGet) as pull-through
    endpoints, opt-in per-host TLS interception
    (generate a HLCacher CA, mint leaf certs per allowed host, cache the
-   decrypted responses through the same CachingFetcher).
+   decrypted responses through the same CachingFetcher), with automatic
+   pinning detection. Designed in [TLS-INTERCEPTION.md](TLS-INTERCEPTION.md).
 
 ## Open questions
 
