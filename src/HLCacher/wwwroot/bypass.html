@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLCacher · Proxy bypass</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>HLCacher</h1>
+      <nav><a href="/">Dashboard</a><a href="/bypass.html" aria-current="page">Proxy bypass</a></nav>
+    </div>
+  </header>
+
+  <main class="narrow">
+    <section class="card">
+      <h2>Proxy auto-config</h2>
+      <p class="help">Point a browser or OS at this URL ("Automatic proxy configuration") and it sends everything through HLCacher except the destinations below, which it reaches directly.</p>
+      <dl class="kv">
+        <dt>PAC URL</dt><dd><code id="pac-url">–</code> <button class="link" data-copy="pac-url">Copy</button></dd>
+        <dt>WPAD</dt><dd><code id="wpad-url">–</code> <span class="muted">for auto-discovery: serve this as http://wpad/wpad.dat</span></dd>
+        <dt>Proxy</dt><dd><code id="proxy-address">–</code></dd>
+        <dt>no_proxy</dt><dd><code id="no-proxy" class="wrap">–</code> <button class="link" data-copy="no-proxy">Copy</button><div class="muted">For apt, curl, Docker and other tools that use http_proxy instead of a PAC file.</div></dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Bypass list</h2>
+        <button class="link" id="restore">Restore defaults</button>
+      </div>
+
+      <form id="add" class="add-form" autocomplete="off">
+        <input id="pattern" name="pattern" placeholder="host, *.domain, wildcard or CIDR" aria-label="Pattern" required>
+        <input id="note" name="note" placeholder="Note (optional)" aria-label="Note">
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="presets">
+        <span class="muted">Quick add:</span>
+        <button class="chip" data-preset='[["100.64.0.0/10","Tailscale"],["*.ts.net","Tailscale MagicDNS"]]'>Tailscale</button>
+        <button class="chip" data-preset='[["*.lan","Home LAN domain"]]'>*.lan</button>
+        <button class="chip" data-preset='[["*.home.arpa","Home network domain"]]'>*.home.arpa</button>
+        <button class="chip" data-preset='[["*.internal","Internal domain"]]'>*.internal</button>
+      </div>
+      <p class="error" id="error" hidden></p>
+
+      <div class="scroll"><table id="entries"><thead><tr><th>Pattern</th><th>Type</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="help" id="network-help">Network rules match URLs that use an IP address. Hostnames that resolve into a network aren't matched unless <code>HLCacher__Pac__ResolveHostnames</code> is on, so add their domain too (e.g. <code>*.ts.net</code> for Tailscale).</p>
+    </section>
+  </main>
+
+  <script src="bypass.js"></script>
+</body>
+</html>

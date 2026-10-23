@@ -34,6 +34,8 @@ public sealed class HLCacherOptions
 
     public GitHubOptions GitHub { get; set; } = new();
 
+    public PacOptions Pac { get; set; } = new();
+
     public long MaxCacheSizeBytes => MaxCacheSizeMb * 1024 * 1024;
 
     public long MaxObjectSizeBytes => MaxObjectSizeMb * 1024 * 1024;
@@ -60,4 +62,22 @@ public sealed class GitHubOptions
 {
     /// <summary>Optional token sent to github.com to raise rate limits.</summary>
     public string? Token { get; set; }
+}
+
+public sealed class PacOptions
+{
+    /// <summary>
+    /// host:port clients should use as their proxy. Empty means the host the PAC file was fetched from plus
+    /// <see cref="HLCacherOptions.ProxyPort"/>; set it when the proxy port is published on a different port.
+    /// </summary>
+    public string? ProxyAddress { get; set; }
+
+    /// <summary>Let clients go DIRECT when the proxy can't be reached, instead of failing.</summary>
+    public bool FallbackDirect { get; set; } = true;
+
+    /// <summary>
+    /// Resolve hostnames to match them against network rules. Off by default: it costs a DNS lookup per
+    /// request in the browser. Without it network rules only match URLs that use an IP address.
+    /// </summary>
+    public bool ResolveHostnames { get; set; }
 }

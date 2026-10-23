@@ -37,8 +37,27 @@ Settings (environment variables, defaults in brackets):
 
 Replace `hlcacher` with the host running the container.
 
-When you set a system-wide proxy (macOS/Windows settings, `http_proxy`
-variables), keep `localhost, 127.0.0.1, ::1` in the bypass list (`no_proxy`).
+**Browsers and desktops: use the PAC file.** Set "Automatic proxy
+configuration" (macOS: Settings → Network → Details → Proxies; Windows:
+Settings → Network → Proxy → Use setup script) to
+`http://hlcacher:8080/proxy.pac`. It sends traffic through HLCacher except
+the destinations on the bypass list, which clients reach directly. Manage the
+list at `http://hlcacher:8080/bypass.html`: it starts with localhost, plain
+hostnames, `*.local` and the private/link-local ranges, and has a one-click
+Tailscale entry (`100.64.0.0/10` and `*.ts.net`). Changes apply the next time
+clients reload the PAC file. The same URL is served as `/wpad.dat` for WPAD
+auto-discovery. The page also shows the list as a `no_proxy` value for tools
+that use `http_proxy` instead.
+
+Network rules (CIDRs) match URLs that use an IP address; set
+`HLCacher__Pac__ResolveHostnames=true` to also resolve hostnames in the
+browser (a DNS lookup per request). If the proxy port is published on a
+different port or host than the dashboard, set
+`HLCacher__Pac__ProxyAddress=host:port`. By default the PAC file falls back to
+DIRECT when HLCacher is down (`HLCacher__Pac__FallbackDirect`).
+
+When you set a proxy by hand (`http_proxy` variables, apt, Windows Update),
+keep `localhost, 127.0.0.1, ::1` in the bypass list (`no_proxy`).
 Inside the container, localhost is HLCacher itself, so requests for your
 machine's local services can't work through it; HLCacher answers them with a
 502 explaining this.
