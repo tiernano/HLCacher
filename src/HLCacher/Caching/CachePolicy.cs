@@ -141,6 +141,13 @@ public static partial class CachePolicy
             return null;
         }
 
+        // The key is just the URL, so only one variant can be kept. Fills leave out Accept-Encoding, so varying on
+        // that alone is fine.
+        if (response.Headers.Vary.Any(v => !v.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
         var cc = response.Headers.CacheControl;
         if (cc is { NoStore: true } or { Private: true })
         {
