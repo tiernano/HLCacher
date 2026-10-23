@@ -266,6 +266,84 @@ user-visible failure each time. Entries show "last seen" so stale ones are easy
 to spot and remove. Removing an entry re-enables interception; if the host is
 still pinned it will simply be learned again.
 
+## Upstream TLS details
+
+Every HTTPS connection, tunnelled or intercepted, records what HLCacher can
+see of its TLS session. Then the dashboard can answer questions like "which
+hosts still use TLS 1.2", "whose certificate expires this month" and "why
+did this connection fail".
+
+### What is visible
+
+| Detail | Tunnel | Intercept |
+|---|---|---|
+| SNI, client's ALPN list, TLS versions and cipher suites the client offered, ECH present | yes (ClientHello is plaintext) | yes |
+| Negotiated TLS version and cipher suite | yes (read from the plaintext ServerHello) | yes (from HLCacher's own upstream `SslStream`) |
+| Negotiated ALPN | TLS 1.2 only (it's encrypted in TLS 1.3) | yes |
+| Server certificate chain | TLS 1.2 only; in TLS 1.3 the certificate is encrypted. Filled in by the certificate probe below | yes, the full chain |
+| Chain validation result | from the probe | yes, from the real handshake: OK, or the reason (`RemoteCertificateNameMismatch`, `UntrustedRoot`, expired, …) |
+| Upstream asked for a client certificate | no | yes |
+| Handshake time | no (only the TCP connect time) | yes |
+
+For tunnels, HLCacher keeps a small parser on the first bytes in each
+direction (ClientHello and ServerHello, then for TLS 1.2 the Certificate
+message). It reads them as they are pumped and never changes or delays them.
+
+**Certificate probe.** Most traffic is TLS 1.3, so a tunnel alone usually
+can't see the certificate. When a tunnelled host has no certificate on
+record from the last 24 hours, HLCacher makes one background TLS handshake
+to it (same SNI, then closes) and records the chain and validation result.
+It is rate limited, never on the client's path, and can be turned off with
+`Tls:ProbeCertificates`. It runs even when `Tls:Enabled` is false, so this
+logging works before any interception is set up.
+
+### Storage
+
+Certificates are stored once, keyed by fingerprint; connections point at
+them.
+
+```sql
+CREATE TABLE IF NOT EXISTS tls_certificates (
+    fingerprint  TEXT PRIMARY KEY,      -- SHA-256 of the leaf, hex
+    subject      TEXT NOT NULL,
+    issuer       TEXT NOT NULL,
+    sans         TEXT NOT NULL,         -- JSON array
+    not_before   INTEGER NOT NULL,
+    not_after    INTEGER NOT NULL,
+    key_type     TEXT NOT NULL,         -- e.g. "ECDSA P-256", "RSA 2048"
+    sig_alg      TEXT NOT NULL,
+    chain        TEXT NOT NULL,         -- JSON: subject, issuer, fingerprint, expiry per intermediate/root
+    first_seen   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tls_hosts (   -- latest known state per host, for the certificates view
+    host         TEXT PRIMARY KEY,
+    fingerprint  TEXT,
+    validation   TEXT,                  -- ok | name_mismatch | untrusted_root | expired | ...
+    tls_version  TEXT,
+    cipher       TEXT,
+    source       TEXT NOT NULL,         -- intercept | tunnel | probe
+    checked_at   INTEGER NOT NULL
+);
+```
+
+Columns added to `requests` (one value per TLS connection; every request on
+an intercepted connection carries its connection's values):
+`tls_sni`, `tls_version`, `tls_cipher`, `tls_alpn`, `tls_cert` (fingerprint),
+`tls_validation`, `tls_handshake_ms`. The ClientHello offer (versions, suites,
+ALPN list) isn't stored per request, only summarised per device, since it's
+large and rarely needed.
+
+### In the dashboard
+
+- **Request details:** clicking a row in the recent-requests table opens a
+  panel with the TLS fields and the certificate (subject, issuer, SANs,
+  validity, fingerprint, chain).
+- **Certificates page:** one row per host from `tls_hosts`: issuer, expiry
+  (highlighted under 14 days), validation result, TLS version, last checked.
+  Filters for "expiring soon", "invalid" and "TLS 1.2 or older".
+- **Tiles:** TLS versions and top issuers for the chosen time window.
+
 ## Storage
 
 New table next to the PAC work's `bypass_entries`:
@@ -364,6 +442,7 @@ setup steps.
 | `Tls:LearnedExpiryDays` | `0` (never) |
 | `Tls:ConstrainCa` | `false` |
 | `Tls:LeafCacheSize` | `1000` |
+| `Tls:ProbeCertificates` | `true` (background certificate probe for tunnelled hosts) |
 
 ## Security notes
 
@@ -386,6 +465,10 @@ setup steps.
 
 ## Delivery
 
+- **T0, TLS visibility** (works with interception off): ClientHello and
+  ServerHello parsing on tunnels, the certificate probe, `tls_certificates` /
+  `tls_hosts` tables and the new `requests` columns, request details panel,
+  Certificates page.
 - **T1, interception core**: CA generation and download, leaf minting, the
   ClientHello parser, upstream-first handshake with fallback to tunnel,
   device identification (username, profile ports, IP rules), per-device
