@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using HLCacher.Caching;
+using HLCacher.Proxy;
+using Microsoft.AspNetCore.Http;
 
 namespace HLCacher.Tests;
 
@@ -32,6 +34,20 @@ public class CachePolicyTests
 
         Assert.Equal(TrafficCategory.WindowsUpdate, rule.Category);
         Assert.Equal(expected, rule.Mode);
+    }
+
+    [Theory]
+    [InlineData("http://archive.ubuntu.com/ubuntu/pool/main/c/curl/curl_8.5.0-2ubuntu10_amd64.deb", "Authorization")]
+    [InlineData("http://raw.githubusercontent.com/org/private/main/secret.env", "Authorization")]
+    [InlineData("http://example.com/page", "Authorization")]
+    [InlineData("http://example.com/page", "Cookie")]
+    [InlineData("http://download.windowsupdate.com/c/msdownload/update/software/secu/2026/10/x.cab", "Cookie")]
+    public void Requests_with_credentials_are_never_cached(string url, string header)
+    {
+        var headers = new HeaderDictionary { [header] = "secret" };
+
+        Assert.Equal(CacheMode.Bypass, ForwardProxyMiddleware.RuleFor(new Uri(url), headers).Mode);
+        Assert.NotEqual(CacheMode.Bypass, ForwardProxyMiddleware.RuleFor(new Uri(url), new HeaderDictionary()).Mode);
     }
 
     [Fact]
