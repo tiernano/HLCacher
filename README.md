@@ -21,6 +21,13 @@ docker compose up -d --build
 Cache blobs and the SQLite database live in the `/data` volume. Open
 `http://<host>:8080/` for the dashboard.
 
+Or skip the build: every push to `main` publishes
+`ghcr.io/tiernano/hlcacher:latest` (and `:sha-<commit>`) for amd64 and arm64.
+In `docker-compose.yml`, replace `build: .` with
+`image: ghcr.io/tiernano/hlcacher:latest`. While the repository is private the
+image is too, so `docker login ghcr.io` first with a token that has
+`read:packages`.
+
 Settings (environment variables, defaults in brackets):
 
 | Variable | Meaning |
