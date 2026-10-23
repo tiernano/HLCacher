@@ -178,7 +178,11 @@ Set `HLCacher__Tls__Enabled=true` and HLCacher creates its own CA in
 `/data/ca`. Then, on the **Devices & TLS** page:
 
 1. Install the CA (`http://hlcacher:8080/ca.crt`) on each client you want
-   decrypted. The page has the commands for each OS.
+   decrypted. The page has the commands for each OS. For an iPhone or iPad,
+   open `http://hlcacher:8080/ca.mobileconfig` in Safari, install the profile
+   in Settings > General > VPN & Device Management, then turn on full trust
+   in Settings > General > About > Certificate Trust Settings. iOS doesn't
+   trust an installed root until you do that last step.
 2. Pick a mode per device: **Off** (tunnel everything, the default),
    **Allowlist** (decrypt only the hosts on the interception allowlist,
    e.g. package mirrors) or **All** (decrypt everything except the

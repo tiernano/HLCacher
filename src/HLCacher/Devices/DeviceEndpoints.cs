@@ -27,6 +27,18 @@ public static class DeviceEndpoints
         app.MapGet("/ca.pem", (CertificateAuthority ca, IOptions<HLCacherOptions> options) =>
             options.Value.Tls.Enabled ? Results.Text(ca.CertificatePem, "application/x-pem-file") : Results.NotFound());
 
+        // The same CA as an Apple configuration profile, which Safari on iPhone/iPad offers to install.
+        app.MapGet("/ca.mobileconfig", (CertificateAuthority ca, IOptions<HLCacherOptions> options, HttpContext context) =>
+        {
+            if (!options.Value.Tls.Enabled)
+            {
+                return Results.NotFound("TLS interception is off (HLCacher__Tls__Enabled), so there is no CA.\n");
+            }
+
+            context.Response.Headers.ContentDisposition = "attachment; filename=\"hlcacher-ca.mobileconfig\"";
+            return Results.Text(AppleProfile.Build(ca.Certificate), AppleProfile.ContentType);
+        });
+
         var api = app.MapGroup("/api");
 
         api.MapGet("/tls", (DeviceStore devices, CertificateAuthority ca, IOptions<HLCacherOptions> options, HttpContext context) =>
@@ -49,6 +61,7 @@ public static class DeviceEndpoints
                     NotAfter = new DateTimeOffset(certificate.NotAfter),
                     Fingerprint = CertificateDetails.FingerprintOf(certificate),
                     Url = $"{context.Request.Scheme}://{context.Request.Host}/ca.crt",
+                    ProfileUrl = $"{context.Request.Scheme}://{context.Request.Host}/ca.mobileconfig",
                 },
             };
         });
