@@ -107,7 +107,9 @@ public sealed class Database
             enabled    INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,
             last_seen  INTEGER NOT NULL,
-            expires_at INTEGER
+            expires_at INTEGER,
+            reenabled_by TEXT,
+            reenabled_at INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS tls_hosts (
@@ -134,6 +136,8 @@ public sealed class Database
         ("requests", "tls_handshake_ms", "INTEGER"),
         ("requests", "device", "TEXT"),
         ("devices", "ca_state_at", "INTEGER"),
+        ("tls_passthrough", "reenabled_by", "TEXT"),
+        ("tls_passthrough", "reenabled_at", "INTEGER"),
     ];
 
     private readonly string _connectionString;

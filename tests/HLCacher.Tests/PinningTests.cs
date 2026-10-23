@@ -241,6 +241,37 @@ public sealed class PinningTests : IDisposable
     }
 
     [Fact]
+    public async Task Rolling_back_an_untrusted_device_turns_off_what_it_reenabled()
+    {
+        var (store, detector) = Create();
+        BypassRule.TryParse("app.example", out var rule, out _);
+        var manual = await store.AddPassthroughAsync(rule, "added by hand");
+        await store.UpdatePassthroughAsync(manual!.Id, enabled: false, keep: false);
+        await store.LearnPassthroughAsync("shared.example", "rejected", Laptop.Id);
+
+        // The phone has no CA, but at first that looks like pinning: it turns app.example back on.
+        await detector.ReportAsync(Phone, "app.example", HandshakeOutcome.Rejected);
+        await detector.ReportAsync(Phone, "app.example", HandshakeOutcome.Rejected);
+        await store.LearnPassthroughAsync("shared.example", "rejected", Phone.Id);
+        Assert.True(store.IsPassthrough("app.example"));
+
+        for (var i = 1; i <= 5; i++)
+        {
+            await detector.ReportAsync(Phone, $"h{i}.example", HandshakeOutcome.Rejected);
+        }
+
+        Assert.Equal(CaStates.Untrusted, store.CaStateOf(Phone.Id));
+        Assert.False(store.IsPassthrough("app.example"));
+        var entries = await store.ListPassthroughAsync();
+        var app = Assert.Single(entries, e => e.Pattern == "app.example");
+        Assert.False(app.Enabled);
+        Assert.Equal("added by hand", app.Reason);
+        Assert.Empty(app.Devices);
+        Assert.Equal(["user:laptop"], Assert.Single(entries, e => e.Pattern == "shared.example").Devices);
+        Assert.True(store.IsPassthrough("shared.example"));
+    }
+
+    [Fact]
     public async Task Learning_a_host_reenables_a_disabled_entry_and_adds_the_device()
     {
         var (store, detector) = Create();
