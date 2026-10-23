@@ -46,6 +46,7 @@ dotnet build
 dotnet test
 HLCacher__DataPath=./data HLCacher__ProxyPort=13128 HLCacher__WebPort=18080 \
   dotnet run --project src/HLCacher
+cp docker-compose.yml.example docker-compose.yml   # local, gitignored
 docker compose up -d --build   # the real thing; data in the hlcacher-data volume
 ```
 
@@ -62,7 +63,17 @@ docker compose up -d --build   # the real thing; data in the hlcacher-data volum
 ### On Tiernan's Mac
 
 Tiernan runs it with OrbStack (`docker compose`) and points the macOS system
-proxy (or the PAC file) at it. Two gotchas:
+proxy (or the PAC file) at it. Three gotchas:
+
+- **Run the tests in Docker, not with the Mac's `dotnet test`.** macOS .NET
+  has no server-side TLS 1.3, so three `TlsTests` fail natively. This runs
+  them on Linux like CI (source mounted read-only, build output in the
+  container, NuGet cache in a volume):
+
+  ```sh
+  docker run --rm -v "$PWD":/src:ro -v hlcacher-nuget:/root/.nuget/packages \
+    -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test --artifacts-path /tmp/artifacts
+  ```
 
 - **OrbStack's own proxy setting must be off** (Settings → Network → Proxy).
   Otherwise HLCacher's upstream traffic loops back into itself and every

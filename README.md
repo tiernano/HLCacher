@@ -14,6 +14,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the architecture and roadmap.
 ## Run it
 
 ```sh
+cp docker-compose.yml.example docker-compose.yml   # then edit to taste
 docker compose up -d --build
 ```
 
