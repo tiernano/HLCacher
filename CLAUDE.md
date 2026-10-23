@@ -92,7 +92,10 @@ what the Mac actually uses (`scutil --proxy`; a bare `/proxy.pac` hands out
 mode source, `caState`) and `curl 'localhost:8080/api/requests?limit=20'`
 (`source` `tunnel` vs `intercept`). For the reason behind each decision, run
 with `Logging__LogLevel__HLCacher=Debug`: it logs every request and every
-CONNECT's mode, mode source and intercept/tunnel reason.
+CONNECT's mode, mode source and intercept/tunnel reason. The image is chiseled
+(no shell), so `docker exec hlcacher sh` fails; to check what the container
+sees, borrow its network: `docker run --rm --network container:hlcacher busybox
+nslookup <host>` (or `wget`), and its volume: `-v hlcacher-data:/d busybox ls -ln /d`.
 
 ### In a cloud container
 
