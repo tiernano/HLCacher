@@ -60,6 +60,7 @@ public sealed class DuplexPipe(PipeReader input, PipeWriter output) : IDuplexPip
 public sealed class TlsInterceptor
 {
     private static readonly TimeSpan PeekTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PeekPollInterval = TimeSpan.FromMilliseconds(10);
     private const int MaxPeekBytes = 16 * 1024;
 
     private readonly DeviceStore _devices;
@@ -142,31 +143,30 @@ public sealed class TlsInterceptor
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(PeekTimeout);
-        while (true)
+        try
         {
-            ReadResult result;
-            try
+            while (true)
             {
-                result = await input.ReadAsync(timeout.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                return new TlsHandshakeObserver(fromServer: false);
-            }
+                var result = await input.ReadAsync(timeout.Token);
+                var buffer = result.Buffer;
+                var observer = new TlsHandshakeObserver(fromServer: false);
+                observer.Feed(buffer.Length > MaxPeekBytes ? buffer.Slice(0, MaxPeekBytes).ToArray() : buffer.ToArray());
 
-            var buffer = result.Buffer;
-            var observer = new TlsHandshakeObserver(fromServer: false);
-            observer.Feed(buffer.Length > MaxPeekBytes ? buffer.Slice(0, MaxPeekBytes).ToArray() : buffer.ToArray());
-
-            if (observer.Done || result.IsCompleted || buffer.Length >= MaxPeekBytes)
-            {
-                // Nothing consumed and nothing marked examined: the next reader gets all of it straight away.
+                // Nothing consumed and nothing marked examined, so the next reader gets all of it straight away. Marking
+                // it examined to wait for more would leave a partial hello invisible to the next reader after a timeout.
                 input.AdvanceTo(buffer.Start);
-                return observer;
-            }
+                if (observer.Done || result.IsCompleted || buffer.Length >= MaxPeekBytes)
+                {
+                    return observer;
+                }
 
-            // Need more: leave it unconsumed but examined, so the next ReadAsync waits for new bytes.
-            input.AdvanceTo(buffer.Start, buffer.End);
+                // ponytail: polls for the rest of a split hello; it normally arrives within a round trip.
+                await Task.Delay(PeekPollInterval, timeout.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new TlsHandshakeObserver(fromServer: false);
         }
     }
 }

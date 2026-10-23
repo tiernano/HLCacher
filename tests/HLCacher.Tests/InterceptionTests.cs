@@ -179,6 +179,21 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
+    public async Task Peek_timeout_leaves_a_partial_hello_readable_straight_away()
+    {
+        var pipe = new Pipe();
+        var hello = await CaptureClientHelloAsync();
+        await pipe.Writer.WriteAsync(hello.AsMemory(0, 20)); // and the rest never comes
+
+        var observer = await TlsInterceptor.PeekClientHelloAsync(pipe.Reader, CancellationToken.None);
+
+        Assert.Null(observer.ClientHello);
+        var result = await pipe.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(20, result.Buffer.Length);
+        pipe.Reader.AdvanceTo(result.Buffer.End);
+    }
+
+    [Fact]
     public void Apple_profile_holds_the_ca_and_is_stable_for_the_same_ca()
     {
         using var ca = new CertificateAuthority(Options(new TlsOptions { Enabled = true }), TimeProvider.System, NullLogger<CertificateAuthority>.Instance);
