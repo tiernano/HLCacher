@@ -227,6 +227,10 @@ $("recent").addEventListener("click", (e) => {
 $("details-close").addEventListener("click", () => $("details").close());
 $("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
 
-window.addEventListener("resize", () => refresh());
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(refresh, 250); // once the window stops changing, not per resize event
+});
 refresh();
 setInterval(refresh, REFRESH_MS);

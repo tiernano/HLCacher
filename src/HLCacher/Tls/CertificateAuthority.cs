@@ -56,20 +56,20 @@ public sealed class CertificateAuthority : IDisposable
     /// <summary>A certificate context for host (DNS name or IP), signed by the CA, with the CA as its chain.</summary>
     public SslStreamCertificateContext GetLeaf(string host)
     {
-        var now = _time.GetUtcNow();
-        if (_leaves.TryGetValue(host, out var cached) && cached.Value.NotAfter - now > TimeSpan.FromDays(1))
-        {
-            return cached.Value.Context;
-        }
-
-        if (_leaves.Count >= _cacheSize)
+        if (_leaves.Count >= _cacheSize && !_leaves.ContainsKey(host))
         {
             // Cheap bound instead of a real LRU: minting is fast and the working set is small.
             _leaves.Clear();
         }
 
-        var lazy = new Lazy<Leaf>(() => Mint(host));
-        _leaves[host] = lazy;
+        // GetOrAdd plus Lazy: a browser's parallel first connections to a host share one mint.
+        var lazy = _leaves.GetOrAdd(host, _ => new Lazy<Leaf>(() => Mint(host)));
+        if (lazy.Value.NotAfter - _time.GetUtcNow() <= TimeSpan.FromDays(1))
+        {
+            var fresh = new Lazy<Leaf>(() => Mint(host));
+            lazy = _leaves.TryUpdate(host, fresh, lazy) ? fresh : _leaves.GetOrAdd(host, fresh);
+        }
+
         return lazy.Value.Context;
     }
 
