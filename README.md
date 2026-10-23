@@ -216,7 +216,8 @@ twice for a host, or closes three connections without a request, within 10
 minutes, the host is added to the list as **Learned**. The first attempt or
 two fail; the retry is tunnelled. A device that fails on 5 hosts and has never
 completed a request is marked as not trusting the CA instead, and all its
-HTTPS is tunnelled until you press **Retry** on the Devices page. Turn
+HTTPS is tunnelled for an hour (`HLCacher__Tls__Detection__UntrustedRetryMinutes`,
+0 = until you say), or until you press **Retry** on the Devices page. Turn
 learning off with `HLCacher__Tls__AutoPassthrough=false`.
 
 ## Develop

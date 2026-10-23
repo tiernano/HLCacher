@@ -167,14 +167,22 @@ public sealed class RequestLogger : BackgroundService
     private async Task PruneAsync()
     {
         var cutoff = _time.GetUtcNow() - TimeSpan.FromDays(_options.LogRetentionDays);
-        await using var connection = _db.Open();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM requests WHERE ts < $cutoff";
-        command.With("$cutoff", Database.ToUnixMs(cutoff));
-        var deleted = await command.ExecuteNonQueryAsync();
-        if (deleted > 0)
+        try
         {
-            _logger.LogInformation("Pruned {Count} request log entries older than {Cutoff}", deleted, cutoff);
+            await using var connection = _db.Open();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM requests WHERE ts < $cutoff";
+            command.With("$cutoff", Database.ToUnixMs(cutoff));
+            var deleted = await command.ExecuteNonQueryAsync();
+            if (deleted > 0)
+            {
+                _logger.LogInformation("Pruned {Count} request log entries older than {Cutoff}", deleted, cutoff);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Escaping would stop the host; the next hour tries again.
+            _logger.LogWarning("Pruning the request log failed: {Message}", ex.Message);
         }
     }
 }

@@ -99,8 +99,20 @@ public sealed class DeviceStore
 
     public bool IsPassthrough(string host) => _snapshot.Passthrough.Matches(host);
 
-    public string CaStateOf(string deviceId) =>
-        _snapshot.CaStates.TryGetValue(deviceId, out var state) ? state : CaStates.Unknown;
+    public string CaStateOf(string deviceId)
+    {
+        if (!_snapshot.CaStates.TryGetValue(deviceId, out var ca))
+        {
+            return CaStates.Unknown;
+        }
+
+        // Only an intercepted handshake can show the CA has been installed since, and an untrusted device is never
+        // intercepted, so the mark has to lapse for the device to get another chance.
+        var retry = _options.Detection.UntrustedRetryMinutes;
+        return ca.State == CaStates.Untrusted && retry > 0 && _time.GetUtcNow() - ca.At > TimeSpan.FromMinutes(retry)
+            ? CaStates.Unknown
+            : ca.State;
+    }
 
     /// <summary>
     /// Identifies the device and its mode, in order: proxy username, profile port, client IP. For the mode, an
@@ -187,7 +199,7 @@ public sealed class DeviceStore
                 ParseMode(reader.GetNullableString(2)),
                 resolved.Mode,
                 resolved.ModeSource,
-                reader.GetString(3),
+                CaStateOf(id),
                 lastIp,
                 Database.FromUnixMs(reader.GetInt64(5)),
                 Database.FromUnixMs(reader.GetInt64(6))));
@@ -452,8 +464,8 @@ public sealed class DeviceStore
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                INSERT INTO devices (id, ca_state, first_seen, last_seen) VALUES ($id, $state, $now, $now)
-                ON CONFLICT (id) DO UPDATE SET ca_state = excluded.ca_state
+                INSERT INTO devices (id, ca_state, ca_state_at, first_seen, last_seen) VALUES ($id, $state, $now, $now, $now)
+                ON CONFLICT (id) DO UPDATE SET ca_state = excluded.ca_state, ca_state_at = excluded.ca_state_at
                 """;
             command.With("$id", deviceId).With("$state", state).With("$now", now);
             await command.ExecuteNonQueryAsync(ct);
@@ -468,10 +480,12 @@ public sealed class DeviceStore
         using var connection = _db.Open();
 
         var modes = new Dictionary<string, TlsMode?>(StringComparer.OrdinalIgnoreCase);
-        var caStates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var caStates = new Dictionary<string, (string, DateTimeOffset)>(StringComparer.OrdinalIgnoreCase);
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT id, tls_mode, ca_state FROM devices WHERE tls_mode IS NOT NULL OR ca_state <> 'unknown'";
+            command.CommandText = """
+                SELECT id, tls_mode, ca_state, ca_state_at FROM devices WHERE tls_mode IS NOT NULL OR ca_state <> 'unknown'
+                """;
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -480,7 +494,8 @@ public sealed class DeviceStore
                     modes[reader.GetString(0)] = mode;
                 }
 
-                caStates[reader.GetString(0)] = reader.GetString(2);
+                // Marks from before ca_state_at existed count as old, so they're retried straight away.
+                caStates[reader.GetString(0)] = (reader.GetString(2), Database.FromUnixMs(reader.IsDBNull(3) ? 0 : reader.GetInt64(3)));
             }
         }
 
@@ -715,11 +730,11 @@ public sealed class DeviceStore
         IReadOnlyList<(uint Network, uint Mask, DeviceRule Rule)> Rules,
         HostMatcher Allowlist,
         HostMatcher Passthrough,
-        IReadOnlyDictionary<string, string> CaStates,
+        IReadOnlyDictionary<string, (string State, DateTimeOffset At)> CaStates,
         TlsMode DefaultMode)
     {
         public static readonly Snapshot Empty = new(
-            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, new Dictionary<string, string>(), TlsMode.Off);
+            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, new Dictionary<string, (string, DateTimeOffset)>(), TlsMode.Off);
 
         public DeviceRule? RuleFor(string ip)
         {

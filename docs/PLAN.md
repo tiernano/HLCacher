@@ -61,7 +61,7 @@ dashboard routes and vice versa.
   stream from the HTTP layer, so this has to happen below it.) Allowed target
   ports are configurable (default `443`).
 - **ForwardProxyMiddleware** handles absolute-form requests
-  (`GET http://host/path HTTP/1.1`). `GET`/`HEAD` without `Authorization`
+  (`GET http://host/path HTTP/1.1`). `GET`/`HEAD` without `Authorization` or `Cookie`
   go through the CachingFetcher; everything else is streamed through
   unchanged and logged as a bypass. Hop-by-hop and `Proxy-*` headers are
   stripped, a `Via` header is added and used for loop detection.

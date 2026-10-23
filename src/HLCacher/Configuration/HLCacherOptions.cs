@@ -183,4 +183,7 @@ public sealed class PinningDetectionOptions
 
     /// <summary>Failures on this many hosts, with no successful request ever, mark a device as not trusting the CA.</summary>
     public int UntrustedDeviceHosts { get; set; } = 5;
+
+    /// <summary>Minutes after which an untrusted device is tried again, in case the CA was installed since (0 = never).</summary>
+    public int UntrustedRetryMinutes { get; set; } = 60;
 }

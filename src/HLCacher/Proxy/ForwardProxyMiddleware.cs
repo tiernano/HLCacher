@@ -104,12 +104,7 @@ public sealed class ForwardProxyMiddleware
             return;
         }
 
-        var rule = CachePolicy.ForProxyRequest(target);
-        if (context.Request.Headers.ContainsKey(HeaderNames.Authorization) && rule.Mode == CacheMode.Standard)
-        {
-            rule = rule with { Mode = CacheMode.Bypass };
-        }
-
+        var rule = RuleFor(target, context.Request.Headers);
         var client = _clients.CreateClient(HttpClientName);
         var request = new UpstreamRequest(
             CacheKeyFor(target),
@@ -120,6 +115,15 @@ public sealed class ForwardProxyMiddleware
             (message, ct) => client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct));
 
         await _fetcher.ServeAsync(context, request);
+    }
+
+    /// <summary>The cache rule for a request; one carrying credentials is never cached, whatever the URL.</summary>
+    public static CacheRule RuleFor(Uri target, IHeaderDictionary headers)
+    {
+        var rule = CachePolicy.ForProxyRequest(target);
+        return headers.ContainsKey(HeaderNames.Authorization) || headers.ContainsKey(HeaderNames.Cookie)
+            ? rule with { Mode = CacheMode.Bypass }
+            : rule;
     }
 
     /// <summary>Normalised cache key: lower-case scheme and host, default port dropped, fragment ignored.</summary>
