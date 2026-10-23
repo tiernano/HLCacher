@@ -39,6 +39,32 @@ public sealed class ConnectTunnel
 
     public async Task HandleAsync(ConnectionContext connection, ConnectionDelegate next)
     {
+        try
+        {
+            var (isConnect, header) = await ReadConnectHeaderAsync(connection);
+            if (!isConnect)
+            {
+                await next(connection);
+                return;
+            }
+
+            if (header is not null)
+            {
+                await TunnelAsync(connection, header);
+            }
+        }
+        catch (Exception ex) when (IsDisconnect(ex))
+        {
+            // The client went away (closed, reset, or Kestrel shut the connection down); nothing to do.
+        }
+    }
+
+    /// <summary>
+    /// Peeks at the start of the connection. Returns isConnect = false (with nothing consumed) for anything that
+    /// isn't CONNECT, or the CONNECT request header; header is null if the client closed or sent garbage.
+    /// </summary>
+    private static async Task<(bool IsConnect, string? Header)> ReadConnectHeaderAsync(ConnectionContext connection)
+    {
         var input = connection.Transport.Input;
         while (true)
         {
@@ -49,15 +75,15 @@ public sealed class ConnectTunnel
             {
                 // Not CONNECT: un-read everything and let Kestrel's HTTP parser have the connection.
                 input.AdvanceTo(buffer.Start);
-                await next(connection);
-                return;
+                return (false, null);
             }
 
             if (undecided)
             {
                 if (result.IsCompleted)
                 {
-                    return;
+                    input.AdvanceTo(buffer.End);
+                    return (true, null);
                 }
 
                 input.AdvanceTo(buffer.Start, buffer.End);
@@ -69,7 +95,8 @@ public sealed class ConnectTunnel
             {
                 if (result.IsCompleted || buffer.Length > MaxHeaderBytes)
                 {
-                    return;
+                    input.AdvanceTo(buffer.End);
+                    return (true, null);
                 }
 
                 input.AdvanceTo(buffer.Start, buffer.End);
@@ -79,10 +106,13 @@ public sealed class ConnectTunnel
             var headerLength = end + HeaderTerminator.Length;
             var header = Encoding.ASCII.GetString(buffer.Slice(0, headerLength));
             input.AdvanceTo(buffer.GetPosition(headerLength));
-            await TunnelAsync(connection, header);
-            return;
+            return (true, header);
         }
     }
+
+    private static bool IsDisconnect(Exception ex) =>
+        ex is OperationCanceledException or IOException or ConnectionResetException or ConnectionAbortedException
+            or SocketException or ObjectDisposedException;
 
     /// <summary>Parses "CONNECT host:port HTTP/1.1" into host and port.</summary>
     public static bool TryParseTarget(string requestLine, out string host, out int port)
