@@ -136,4 +136,15 @@ public class CachePolicyTests
     }
 
     private static HttpResponseMessage Ok() => new(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+
+    [Fact]
+    public void A_304_takes_its_freshness_from_its_own_headers()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.NotModified);
+        response.Headers.CacheControl = new CacheControlHeaderValue { MaxAge = TimeSpan.FromDays(1) };
+
+        Assert.Equal(TimeSpan.FromDays(1), CachePolicy.HeaderFreshness(CacheRule.Standard(TrafficCategory.Generic), response, Now));
+        Assert.Null(CachePolicy.Freshness(CacheRule.Standard(TrafficCategory.Generic), response, Now));
+    }
+
 }

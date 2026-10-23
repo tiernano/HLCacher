@@ -6,6 +6,7 @@ using HLCacher.Caching.Blobs;
 using HLCacher.Configuration;
 using HLCacher.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -14,6 +15,8 @@ namespace HLCacher.Tests;
 public sealed class CachingFetcherTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "hlcacher-tests-" + Guid.NewGuid().ToString("N"));
+    private static readonly CacheRule Immutable = new(TrafficCategory.Generic, CacheMode.Immutable, TimeSpan.FromDays(1));
+
     private readonly CachingFetcher _fetcher;
 
     public CachingFetcherTests()
@@ -47,11 +50,11 @@ public sealed class CachingFetcherTests : IDisposable
     {
         var stalled = new Pipe();
         await stalled.Writer.WriteAsync("par"u8.ToArray());
-        var first = await ServeAsync(stalled.Reader.AsStream()).WaitAsync(TimeSpan.FromSeconds(10));
+        var first = await ServeAsync(Immutable, _ => Ok(stalled.Reader.AsStream())).WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(StatusCodes.Status502BadGateway, first.Response.StatusCode);
 
-        var second = await ServeAsync(new MemoryStream("whole"u8.ToArray())).WaitAsync(TimeSpan.FromSeconds(10));
+        var second = await ServeAsync(Immutable, _ => Ok(new MemoryStream("whole"u8.ToArray()))).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(StatusCodes.Status200OK, second.Response.StatusCode);
         Assert.Equal("whole", Body(second));
     }
@@ -63,27 +66,54 @@ public sealed class CachingFetcherTests : IDisposable
         await reset.Writer.WriteAsync("par"u8.ToArray());
         await reset.Writer.CompleteAsync(new IOException("connection reset"));
 
-        var context = await ServeAsync(reset.Reader.AsStream());
+        var context = await ServeAsync(Immutable, _ => Ok(reset.Reader.AsStream()));
 
         Assert.Equal(StatusCodes.Status502BadGateway, context.Response.StatusCode);
     }
 
-    private async Task<HttpContext> ServeAsync(Stream upstreamBody)
+    [Fact]
+    public async Task Upstream_error_on_revalidation_serves_the_stale_copy_without_asking_twice()
     {
-        var context = new DefaultHttpContext();
+        var rule = new CacheRule(TrafficCategory.Generic, CacheMode.Revalidate, TimeSpan.FromMilliseconds(1));
+        await ServeAsync(rule, _ =>
+        {
+            var response = Ok(new MemoryStream("cached"u8.ToArray()));
+            response.Headers.ETag = new("\"v1\"");
+            return response;
+        });
+        await Task.Delay(20);
+
+        var calls = 0;
+        var context = await ServeAsync(rule, request =>
+        {
+            calls++;
+            Assert.Equal("\"v1\"", request.Headers.IfNoneMatch.Single().Tag);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+
+        Assert.Equal(1, calls);
+        Assert.Equal(CacheResults.Stale, context.Response.Headers["X-Cache"]);
+        Assert.Equal("cached", Body(context));
+    }
+
+    private async Task<HttpContext> ServeAsync(CacheRule rule, Func<HttpRequestMessage, HttpResponseMessage> upstream)
+    {
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
         context.Request.Method = "GET";
         context.Response.Body = new MemoryStream();
         var url = new Uri("http://example.com/file.bin");
         var request = new UpstreamRequest(
             "GET " + url,
             url,
-            new CacheRule(TrafficCategory.Generic, CacheMode.Immutable, TimeSpan.FromDays(1)),
+            rule,
             Sources.Proxy,
             (method, _) => new HttpRequestMessage(method, url),
-            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(upstreamBody) }));
+            (message, _) => Task.FromResult(upstream(message)));
         await _fetcher.ServeAsync(context, request);
         return context;
     }
+
+    private static HttpResponseMessage Ok(Stream body) => new(HttpStatusCode.OK) { Content = new StreamContent(body) };
 
     private static string Body(HttpContext context) =>
         System.Text.Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
