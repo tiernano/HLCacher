@@ -242,8 +242,12 @@ through the whole internet. So, per device:
   to learn hosts. Host entries it already caused in that window are rolled
   back.
 - The Devices list shows the mark with a "Retry" button that clears it
-  (after you install the CA). A single successful intercepted request also
-  clears it.
+  (after you install the CA). The mark also lapses after
+  `Tls:Detection:UntrustedRetryMinutes` (60): an untrusted device is never
+  intercepted, so it can't show it trusts the CA now unless it is tried
+  again. A device that still doesn't trust it fails on a few hosts and is
+  marked again.
+- A single successful intercepted request also clears it.
 - The mark is automatic and sits on top of the device's mode; it doesn't
   change the mode you picked.
 
@@ -456,6 +460,7 @@ setup steps.
 | `Tls:Detection:SilentCloseThreshold` | `3` |
 | `Tls:Detection:SilentCloseSeconds` | `3` |
 | `Tls:Detection:UntrustedDeviceHosts` | `5` |
+| `Tls:Detection:UntrustedRetryMinutes` | `60` (`0` = only the Retry button) |
 | `Tls:SeedCategories` | all categories |
 | `Tls:LearnedExpiryDays` | `0` (never) |
 | `Tls:ConstrainCa` | `false` |

@@ -145,6 +145,22 @@ public sealed class PinningTests : IDisposable
     }
 
     [Fact]
+    public async Task An_untrusted_mark_lapses_so_the_device_is_tried_again()
+    {
+        var (store, _) = Create();
+        await store.SetCaStateAsync(Phone.Id, CaStates.Untrusted);
+
+        _time.Advance(TimeSpan.FromMinutes(59));
+        Assert.Equal(CaStates.Untrusted, store.CaStateOf(Phone.Id));
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(CaStates.Unknown, store.CaStateOf(Phone.Id));
+        Assert.Equal(CaStates.Unknown, (await store.ListDevicesAsync()).Single(d => d.Id == Phone.Id).CaState);
+
+        var (never, _) = Create(new TlsOptions { Detection = { UntrustedRetryMinutes = 0 } });
+        Assert.Equal(CaStates.Untrusted, never.CaStateOf(Phone.Id));
+    }
+
+    [Fact]
     public async Task A_device_that_has_succeeded_is_never_marked_untrusted()
     {
         var (store, detector) = Create();
