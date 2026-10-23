@@ -14,6 +14,14 @@ services:
       # HLCacher__Registry__Username: ""
       # HLCacher__Registry__Password: ""
       # HLCacher__GitHub__Token: ""
+      # Keep the cache in an S3-compatible bucket (Garage, MinIO) instead of the volume.
+      # Can also be set on the dashboard's Settings page.
+      # HLCacher__Storage__Backend: "s3"
+      # HLCacher__Storage__S3__Endpoint: "http://garage:3900"
+      # HLCacher__Storage__S3__Bucket: "hlcacher"
+      # HLCacher__Storage__S3__Region: "garage"
+      # HLCacher__Storage__S3__AccessKey: ""
+      # HLCacher__Storage__S3__SecretKey: ""
 
 volumes:
   hlcacher-data:

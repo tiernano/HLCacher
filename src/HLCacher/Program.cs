@@ -37,10 +37,15 @@ builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.Convert
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp => new Database(sp.GetRequiredService<IOptions<HLCacherOptions>>().Value.DatabasePath));
+builder.Services.AddSingleton<EvictionTrigger>();
+builder.Services.AddSingleton<CacheSettingsStore>();
 builder.Services.AddSingleton(sp => new CacheStore(
     sp.GetRequiredService<Database>(),
-    sp.GetRequiredService<IOptions<HLCacherOptions>>().Value.CachePath,
-    sp.GetRequiredService<TimeProvider>()));
+    sp.GetRequiredService<CacheSettingsStore>().Current
+        .CreateBlobStore(sp.GetRequiredService<IOptions<HLCacherOptions>>().Value.CachePath),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<EvictionTrigger>()));
+builder.Services.AddSingleton<CacheSettingsService>();
 builder.Services.AddSingleton<RequestLogger>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RequestLogger>());
 builder.Services.AddHostedService<CacheEvictionService>();
@@ -71,6 +76,7 @@ app.UseStaticFiles();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 app.MapDashboardApi();
+app.MapSettingsApi();
 app.MapRegistryMirror();
 app.MapGitHubMirror();
 app.MapPac();

@@ -37,7 +37,7 @@ function renderSummary(s) {
   $("t-served").textContent = fmtBytes(s.bytesServed);
   $("t-saved").textContent = fmtBytes(s.bytesFromCache);
   $("t-cache").textContent = fmtBytes(s.cacheBytes);
-  $("t-entries").textContent = `${fmtNum(s.cacheEntries)} objects`;
+  $("t-entries").textContent = `${fmtNum(s.cacheEntries)} objects · ${fmtBytes(s.cacheLimitBytes)} limit (${s.storage === "s3" ? "S3" : "disk"})`;
 }
 
 function renderChart(buckets) {

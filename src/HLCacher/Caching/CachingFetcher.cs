@@ -2,8 +2,6 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Net;
 using HLCacher.Analytics;
-using HLCacher.Configuration;
-using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace HLCacher.Caching;
@@ -39,20 +37,20 @@ public sealed class CachingFetcher
     private readonly CacheStore _store;
     private readonly RequestLogger _requestLog;
     private readonly KeyedLock _locks = new();
-    private readonly HLCacherOptions _options;
+    private readonly CacheSettingsStore _settings;
     private readonly TimeProvider _time;
     private readonly ILogger<CachingFetcher> _logger;
 
     public CachingFetcher(
         CacheStore store,
         RequestLogger requestLog,
-        IOptions<HLCacherOptions> options,
+        CacheSettingsStore settings,
         TimeProvider time,
         ILogger<CachingFetcher> logger)
     {
         _store = store;
         _requestLog = requestLog;
-        _options = options.Value;
+        _settings = settings;
         _time = time;
         _logger = logger;
     }
@@ -86,7 +84,7 @@ public sealed class CachingFetcher
             return;
         }
 
-        var entry = await _store.GetAsync(request.CacheKey);
+        var entry = await LookupAsync(request);
         if (entry is not null)
         {
             if (entry.IsFresh(_time.GetUtcNow()))
@@ -118,7 +116,7 @@ public sealed class CachingFetcher
         using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
         {
             // Another request may have filled the cache while this one waited for the lock.
-            entry = await _store.GetAsync(request.CacheKey);
+            entry = await LookupAsync(request);
             if (entry is not null && entry.IsFresh(_time.GetUtcNow()))
             {
                 await ServeEntryAsync(context, request, entry, CacheResults.Hit, started);
@@ -187,12 +185,17 @@ public sealed class CachingFetcher
 
         EntityTagHeaderValue.TryParse(entry.ETag, out var etag);
         DateTimeOffset? lastModified = DateTimeOffset.TryParse(entry.LastModified, out var lm) ? lm : null;
-        var file = Results.File(
-            entry.BlobPath,
-            entry.ContentType ?? "application/octet-stream",
-            lastModified: lastModified,
-            entityTag: etag,
-            enableRangeProcessing: true);
+        var contentType = entry.ContentType ?? "application/octet-stream";
+        var blobs = _store.Blobs;
+        var localPath = blobs.LocalPath(entry.BlobName);
+        var file = localPath is not null
+            ? Results.File(localPath, contentType, lastModified: lastModified, entityTag: etag, enableRangeProcessing: true)
+            : Results.Stream(
+                await blobs.OpenReadAsync(entry.BlobName, entry.Size, context.RequestAborted),
+                contentType,
+                lastModified: lastModified,
+                entityTag: etag,
+                enableRangeProcessing: true);
         await file.ExecuteAsync(context);
 
         await _store.TouchAsync(entry.Key);
@@ -204,9 +207,10 @@ public sealed class CachingFetcher
 
     private async Task StoreAndServeAsync(HttpContext context, UpstreamRequest request, HttpResponseMessage response, long started)
     {
+        var maxObjectBytes = _settings.Current.MaxObjectSizeBytes;
         var freshness = CachePolicy.Freshness(request.Rule, response, _time.GetUtcNow());
         var length = response.Content.Headers.ContentLength;
-        var storable = freshness is not null && (length is null || length <= _options.MaxObjectSizeBytes);
+        var storable = freshness is not null && (length is null || length <= maxObjectBytes);
 
         HeaderUtil.CopyResponseHeaders(response, context.Response);
         context.Response.Headers["X-Cache"] = storable ? CacheResults.Miss : CacheResults.Bypass;
@@ -220,7 +224,9 @@ public sealed class CachingFetcher
             return;
         }
 
-        await using var writer = _store.BeginWrite(request.CacheKey);
+        // A cache that can't be written (disk full, S3 down) must never break the download itself, so every
+        // cache operation below gives up on caching instead of throwing.
+        var writer = TryBeginWrite(request);
         var clientConnected = true;
         long total = 0;
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
@@ -229,11 +235,25 @@ public sealed class CachingFetcher
             int read;
             while ((read = await upstream.ReadAsync(buffer, CancellationToken.None)) > 0)
             {
-                await writer.Stream.WriteAsync(buffer.AsMemory(0, read));
                 total += read;
-                if (total > _options.MaxObjectSizeBytes)
+                if (writer is not null && total > maxObjectBytes)
                 {
-                    storable = false;
+                    await DisposeQuietlyAsync(writer);
+                    writer = null;
+                }
+
+                if (writer is not null)
+                {
+                    try
+                    {
+                        await writer.Stream.WriteAsync(buffer.AsMemory(0, read));
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning("Not caching {Url}: writing to {Store} failed: {Message}", request.Url, writer.Store.Kind, ex.Message);
+                        await DisposeQuietlyAsync(writer);
+                        writer = null;
+                    }
                 }
 
                 if (clientConnected)
@@ -249,33 +269,83 @@ public sealed class CachingFetcher
                     }
                 }
 
-                if (!storable && !clientConnected)
+                if (writer is null && !clientConnected)
                 {
                     break;
                 }
+            }
+
+            var complete = length is null || total == length;
+            if (writer is not null && complete)
+            {
+                try
+                {
+                    await _store.CommitAsync(
+                        writer,
+                        request.Url.ToString(),
+                        HeaderUtil.SelectStoredHeaders(response),
+                        request.Rule.Category,
+                        freshness!.Value);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning("Not caching {Url}: saving to {Store} failed: {Message}", request.Url, writer.Store.Kind, ex.Message);
+                }
+            }
+            else if (!complete)
+            {
+                _logger.LogWarning("Not caching {Url}: received {Received} of {Expected} bytes", request.Url, total, length);
             }
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        var complete = length is null || total == length;
-        if (storable && complete)
-        {
-            await _store.CommitAsync(
-                writer,
-                request.Url.ToString(),
-                HeaderUtil.SelectStoredHeaders(response),
-                request.Rule.Category,
-                freshness!.Value);
-        }
-        else if (!complete)
-        {
-            _logger.LogWarning("Not caching {Url}: received {Received} of {Expected} bytes", request.Url, total, length);
+            if (writer is not null)
+            {
+                await DisposeQuietlyAsync(writer);
+            }
         }
 
         Log(context, request, (int)response.StatusCode, CacheResults.Miss, 0, total, started, contentType);
+    }
+
+    private async Task<CacheEntry?> LookupAsync(UpstreamRequest request)
+    {
+        try
+        {
+            return await _store.GetAsync(request.CacheKey);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Treat an unreachable cache backend as a miss rather than failing the request.
+            _logger.LogWarning("Cache lookup for {Url} failed: {Message}", request.Url, ex.Message);
+            return null;
+        }
+    }
+
+    private CacheWriter? TryBeginWrite(UpstreamRequest request)
+    {
+        try
+        {
+            return _store.BeginWrite(request.CacheKey);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Not caching {Url}: {Message}", request.Url, ex.Message);
+            return null;
+        }
+    }
+
+    private async Task DisposeQuietlyAsync(CacheWriter writer)
+    {
+        try
+        {
+            await writer.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug("Discarding a cache write failed: {Message}", ex.Message);
+        }
     }
 
     private async Task PassThroughAsync(HttpContext context, UpstreamRequest request, long started)
@@ -316,7 +386,7 @@ public sealed class CachingFetcher
                     using var response = await request.Send(upstreamRequest, CancellationToken.None);
                     var freshness = CachePolicy.Freshness(request.Rule, response, _time.GetUtcNow());
                     var length = response.Content.Headers.ContentLength;
-                    if (freshness is null || length > _options.MaxObjectSizeBytes)
+                    if (freshness is null || length > _settings.Current.MaxObjectSizeBytes)
                     {
                         return;
                     }
@@ -324,15 +394,15 @@ public sealed class CachingFetcher
                     await using var writer = _store.BeginWrite(request.CacheKey);
                     await using (var upstream = await response.Content.ReadAsStreamAsync())
                     {
-                        await upstream.CopyToAsync(writer.Stream, BufferSize);
+                        await CopyLimitedAsync(upstream, writer.Stream, _settings.Current.MaxObjectSizeBytes);
                     }
 
-                    if (length is not null && writer.Stream.Length != length)
+                    if (length is not null && writer.Length != length)
                     {
                         return;
                     }
 
-                    var bytes = writer.Stream.Length;
+                    var bytes = writer.Length;
                     await _store.CommitAsync(writer, request.Url.ToString(), HeaderUtil.SelectStoredHeaders(response),
                         request.Rule.Category, freshness.Value);
                     _requestLog.Log(new RequestLogEntry(
@@ -346,6 +416,31 @@ public sealed class CachingFetcher
                 }
             }
         });
+    }
+
+    /// <summary>Copies a body of unknown length into the cache, giving up once it outgrows the size limit.</summary>
+    private static async Task CopyLimitedAsync(Stream source, Stream destination, long limit)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
+        {
+            long total = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer)) > 0)
+            {
+                total += read;
+                if (total > limit)
+                {
+                    throw new InvalidOperationException($"Body is larger than the {limit / 1024 / 1024} MB file size limit.");
+                }
+
+                await destination.WriteAsync(buffer.AsMemory(0, read));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static async Task<long> CopyToClientAsync(Stream upstream, HttpContext context)

@@ -13,8 +13,10 @@ public sealed class HLCacherOptions
     /// <summary>Root folder for the cache blobs and the SQLite database.</summary>
     public string DataPath { get; set; } = "/data";
 
+    /// <summary>Default total cache size. Once saved from the dashboard's Settings page, the saved value wins.</summary>
     public long MaxCacheSizeMb { get; set; } = 100 * 1024;
 
+    /// <summary>Default largest single file to cache. Once saved from the dashboard, the saved value wins.</summary>
     public long MaxObjectSizeMb { get; set; } = 20 * 1024;
 
     public int LogRetentionDays { get; set; } = 30;
@@ -36,9 +38,8 @@ public sealed class HLCacherOptions
 
     public PacOptions Pac { get; set; } = new();
 
-    public long MaxCacheSizeBytes => MaxCacheSizeMb * 1024 * 1024;
-
-    public long MaxObjectSizeBytes => MaxObjectSizeMb * 1024 * 1024;
+    /// <summary>Default storage backend. Once saved from the dashboard, the saved settings win.</summary>
+    public StorageOptions Storage { get; set; } = new();
 
     public IReadOnlyCollection<int> EffectiveConnectPorts => ConnectPorts.Length == 0 ? [443] : ConnectPorts;
 
@@ -80,4 +81,36 @@ public sealed class PacOptions
     /// request in the browser. Without it network rules only match URLs that use an IP address.
     /// </summary>
     public bool ResolveHostnames { get; set; }
+}
+
+public sealed class StorageOptions
+{
+    /// <summary>"local" (the cache folder under DataPath) or "s3" (an S3-compatible bucket such as Garage or MinIO).</summary>
+    public string Backend { get; set; } = "local";
+
+    public S3Options S3 { get; set; } = new();
+}
+
+public sealed class S3Options
+{
+    /// <summary>Service URL, e.g. http://garage:3900 or http://minio:9000.</summary>
+    public string? Endpoint { get; set; }
+
+    public string? Bucket { get; set; }
+
+    /// <summary>Signing region. Garage defaults to "garage"; MinIO accepts "us-east-1".</summary>
+    public string Region { get; set; } = "us-east-1";
+
+    public string? AccessKey { get; set; }
+
+    public string? SecretKey { get; set; }
+
+    /// <summary>Key prefix for cached objects, so the bucket can be shared.</summary>
+    public string Prefix { get; set; } = "hlcacher";
+
+    /// <summary>Use http://host/bucket/key URLs. Garage and MinIO need this unless set up for virtual-hosted buckets.</summary>
+    public bool ForcePathStyle { get; set; } = true;
+
+    /// <summary>Multipart upload part size. Each in-progress download buffers up to two parts in memory.</summary>
+    public int PartSizeMb { get; set; } = 16;
 }

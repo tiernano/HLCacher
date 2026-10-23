@@ -131,9 +131,18 @@ prevents runaway entries.
 
 ### Storage
 
-- **Blobs**: `/data/cache/<aa>/<bb>/<sha256(key)>`, written to
-  `/data/cache/tmp` first then renamed, so a crash never leaves a partial
-  object in place. Temp files are cleared at startup.
+- **Blobs**: behind `IBlobStore`, named `<aa>/<bb>/<sha256(key)>`. A blob is
+  only visible once its write commits, so a crash never leaves a partial
+  object in place; leftovers are cleaned up at startup.
+  - `local` (default): `/data/cache/<name>`, written to `/data/cache/tmp` and
+    renamed on commit. Served with sendfile.
+  - `s3`: any S3-compatible bucket (Garage, MinIO, AWS) under a key prefix.
+    Bodies stream up as a multipart upload while they download (one part in
+    flight while the next fills; small bodies are a single PUT), and are read
+    back with ranged GETs so Range requests don't fetch the whole object.
+    Abandoned multipart uploads are aborted at startup.
+  - Cache operations never break a download: if storage fails the body is
+    still streamed to the client, just not cached.
 - **Index + analytics**: one SQLite database, `/data/hlcacher.db` (WAL mode),
   accessed through `Microsoft.Data.Sqlite`.
   - `cache_entries`: key, url, blob path, size, status, selected response
@@ -142,7 +151,15 @@ prevents runaway entries.
     client IP, method, host, URL, status, cache result, category, bytes from
     cache, bytes from upstream, duration, content type.
 - **Eviction**: a background service runs LRU eviction on `last_access`
-  when the total exceeds `MaxCacheSizeMb`, down to 90% of the limit.
+  when the total exceeds the max cache size, down to 90% of the limit. It
+  runs every 5 minutes, after each stored object, and when the limit changes.
+- **Settings**: max cache size, max file size and the storage backend are
+  editable on the dashboard's Settings page (`GET/PUT /api/settings`,
+  `POST /api/settings/test-storage`, `POST /api/settings/reset`), saved as JSON
+  in the `settings` table, and override the config file until reset. A new
+  S3 backend is checked (write, read back, delete a test object) before it is
+  saved; switching backend empties the index and deletes the old blobs in the
+  background. The S3 secret key is never returned by the API.
 - **Retention**: request log rows older than `LogRetentionDays` (default 30)
   are deleted hourly.
 
@@ -189,6 +206,9 @@ variables with `HLCacher__` prefix):
 | `AllowConnect` / `ConnectPorts` | `true` / `[443]` |
 | `Registry:Username` / `Registry:Password` | unset (Docker Hub creds) |
 | `GitHub:Token` | unset |
+| `Storage:Backend` | `local` (or `s3`) |
+| `Storage:S3:Endpoint` / `Bucket` / `Region` / `AccessKey` / `SecretKey` | unset / unset / `us-east-1` / unset / unset |
+| `Storage:S3:Prefix` / `PartSizeMb` / `ForcePathStyle` | `hlcacher` / `16` / `true` |
 
 ### Container
 
