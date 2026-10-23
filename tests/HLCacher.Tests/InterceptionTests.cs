@@ -92,6 +92,13 @@ public sealed class InterceptionTests : IDisposable
         Assert.Null(device.Mode);
         Assert.Equal(TlsMode.All, device.EffectiveMode);
         Assert.Equal("172.17.0.1", device.LastIp);
+
+        // An IP rule applies to a named device's connections, so the list shows it too.
+        await store.SetDefaultModeAsync(TlsMode.Off);
+        await store.AddRuleAsync("172.17.0.0/16", null, TlsMode.Allowlist);
+        device = Assert.Single(await store.ListDevicesAsync());
+        Assert.Equal(TlsMode.Allowlist, device.EffectiveMode);
+        Assert.Equal(store.Resolve("laptop", 3128, "172.17.0.1").ModeSource, device.ModeSource);
     }
 
     [Fact]

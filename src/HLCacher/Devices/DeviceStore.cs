@@ -570,10 +570,11 @@ public sealed class DeviceStore
         return true;
     }
 
+    // The last IP takes part, so IP rules and the IP device's own mode show as they apply at runtime.
     private ResolvedDevice ResolveStored(string id, string? lastIp) => id switch
     {
-        _ when id.StartsWith("user:", StringComparison.Ordinal) => Resolve(id[5..], 0, null),
-        _ when id.StartsWith("port:", StringComparison.Ordinal) && int.TryParse(id[5..], out var port) => Resolve(null, port, null),
+        _ when id.StartsWith("user:", StringComparison.Ordinal) => Resolve(id[5..], 0, lastIp),
+        _ when id.StartsWith("port:", StringComparison.Ordinal) && int.TryParse(id[5..], out var port) => Resolve(null, port, lastIp),
         _ when id.StartsWith("ip:", StringComparison.Ordinal) => Resolve(null, 0, id[3..]),
         _ => Resolve(null, 0, lastIp),
     };
