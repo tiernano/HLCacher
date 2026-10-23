@@ -68,4 +68,20 @@ public class ParsingTests
     {
         Assert.Equal(expected, ProxyTargets.IsLoopback(host));
     }
+
+    [Fact]
+    public async Task Connecting_checks_the_resolved_address_not_the_name()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+
+        // "localhost" stands in for any name that resolves to 127.0.0.1.
+        var refused = await Assert.ThrowsAsync<System.Net.Sockets.SocketException>(() =>
+            ProxyTargets.ConnectAsync("localhost", port, allowLoopback: false, CancellationToken.None));
+        Assert.Equal(System.Net.Sockets.SocketError.AccessDenied, refused.SocketErrorCode);
+
+        using var allowed = await ProxyTargets.ConnectAsync("127.0.0.1", port, allowLoopback: true, CancellationToken.None);
+        Assert.True(allowed.Connected);
+    }
 }
