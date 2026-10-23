@@ -93,11 +93,11 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateProbe>(
 // The forward proxy relays redirects to the client; pull-through clients follow them so the final
 // object is cached under the original URL. No client decompresses: bytes are stored and served as sent.
 builder.Services.AddHttpClient(ForwardProxyMiddleware.HttpClientName)
-    .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(followRedirects: false));
+    .ConfigurePrimaryHttpMessageHandler(services => CreateHandler(followRedirects: false, services));
 builder.Services.AddHttpClient(RegistryClient.HttpClientName)
-    .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(followRedirects: true));
+    .ConfigurePrimaryHttpMessageHandler(services => CreateHandler(followRedirects: true, services));
 builder.Services.AddHttpClient(GitHubEndpoints.HttpClientName)
-    .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(followRedirects: true));
+    .ConfigurePrimaryHttpMessageHandler(services => CreateHandler(followRedirects: true, services));
 
 var app = builder.Build();
 
@@ -137,13 +137,23 @@ app.Logger.LogInformation(
 
 app.Run();
 
-static SocketsHttpHandler CreateHandler(bool followRedirects) => new()
+static SocketsHttpHandler CreateHandler(bool followRedirects, IServiceProvider services)
 {
-    AllowAutoRedirect = followRedirects,
-    AutomaticDecompression = DecompressionMethods.None,
-    UseCookies = false,
-    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-    ConnectTimeout = TimeSpan.FromSeconds(15),
-};
+    var allowLoopback = services.GetRequiredService<IOptions<HLCacherOptions>>().Value.AllowLoopbackTargets;
+    return new SocketsHttpHandler
+    {
+        AllowAutoRedirect = followRedirects,
+        AutomaticDecompression = DecompressionMethods.None,
+        UseCookies = false,
+        // Connect directly, like CONNECT tunnels do. The system proxy is often HLCacher itself (a PAC file on the same
+        // Mac), which loops.
+        UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(15),
+        // Every upstream connection (proxy, registry ns=, GitHub, redirects) gets the resolved-address loopback check.
+        ConnectCallback = async (context, ct) => new System.Net.Sockets.NetworkStream(
+            await ProxyTargets.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, allowLoopback, ct), ownsSocket: true),
+    };
+}
 
 public partial class Program;

@@ -262,17 +262,14 @@ public sealed class ConnectTunnel
 
     private async Task<TcpClient?> ConnectAsync(string host, int port)
     {
-        var upstream = new TcpClient { NoDelay = true };
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await upstream.ConnectAsync(host, port, timeout.Token);
-            return upstream;
+            return new TcpClient { Client = await ProxyTargets.ConnectAsync(host, port, _options.AllowLoopbackTargets, timeout.Token) };
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException)
         {
             _logger.LogDebug("CONNECT to {Host}:{Port} failed: {Message}", host, port, ex.Message);
-            upstream.Dispose();
             return null;
         }
     }
