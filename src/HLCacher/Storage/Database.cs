@@ -57,7 +57,43 @@ public sealed class Database
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS tls_certificates (
+            fingerprint TEXT PRIMARY KEY,
+            subject     TEXT NOT NULL,
+            issuer      TEXT NOT NULL,
+            sans        TEXT NOT NULL,
+            not_before  INTEGER NOT NULL,
+            not_after   INTEGER NOT NULL,
+            key_type    TEXT NOT NULL,
+            sig_alg     TEXT NOT NULL,
+            chain       TEXT NOT NULL,
+            first_seen  INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tls_hosts (
+            host        TEXT PRIMARY KEY,
+            fingerprint TEXT,
+            validation  TEXT,
+            tls_version TEXT,
+            cipher      TEXT,
+            source      TEXT NOT NULL,
+            checked_at  INTEGER NOT NULL
+        );
         """;
+
+    // Columns added after the first release. SQLite has no ADD COLUMN IF NOT EXISTS, so they are added
+    // to existing databases one by one.
+    private static readonly (string Table, string Column, string Type)[] AddedColumns =
+    [
+        ("requests", "tls_sni", "TEXT"),
+        ("requests", "tls_version", "TEXT"),
+        ("requests", "tls_cipher", "TEXT"),
+        ("requests", "tls_alpn", "TEXT"),
+        ("requests", "tls_cert", "TEXT"),
+        ("requests", "tls_validation", "TEXT"),
+        ("requests", "tls_handshake_ms", "INTEGER"),
+    ];
 
     private readonly string _connectionString;
 
@@ -75,6 +111,7 @@ public sealed class Database
         using var command = connection.CreateCommand();
         command.CommandText = Schema;
         command.ExecuteNonQuery();
+        AddMissingColumns(connection);
     }
 
     public SqliteConnection Open()
@@ -82,6 +119,30 @@ public sealed class Database
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         return connection;
+    }
+
+    private static void AddMissingColumns(SqliteConnection connection)
+    {
+        foreach (var table in AddedColumns.Select(c => c.Table).Distinct())
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var info = connection.CreateCommand())
+            {
+                info.CommandText = $"PRAGMA table_info({table})";
+                using var reader = info.ExecuteReader();
+                while (reader.Read())
+                {
+                    existing.Add(reader.GetString(1));
+                }
+            }
+
+            foreach (var (_, column, type) in AddedColumns.Where(c => c.Table == table && !existing.Contains(c.Column)))
+            {
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
+                alter.ExecuteNonQuery();
+            }
+        }
     }
 
     public static long ToUnixMs(DateTimeOffset value) => value.ToUnixTimeMilliseconds();

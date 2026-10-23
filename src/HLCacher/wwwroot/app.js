@@ -119,7 +119,7 @@ function groupRows(rows, withSplit) {
 async function refresh() {
   const q = `hours=${hours}`;
   try {
-    const [summary, series, categories, hosts, clients, entries, recent] = await Promise.all([
+    const [summary, series, categories, hosts, clients, entries, recent, tls] = await Promise.all([
       get(`/api/stats/summary?${q}`),
       get(`/api/stats/timeseries?${q}`),
       get(`/api/stats/categories?${q}`),
@@ -127,6 +127,7 @@ async function refresh() {
       get(`/api/stats/clients?${q}&limit=10`),
       get(`/api/cache/entries?order=size&limit=10`),
       get(`/api/requests?limit=50`),
+      get(`/api/stats/tls?${q}`),
     ]);
     renderSummary(summary);
     renderChart(series);
@@ -136,10 +137,16 @@ async function refresh() {
     fillTable("entries", entries.map((e) =>
       `<tr><td class="wide" title="${esc(e.url)}">${esc(e.url)}</td><td class="num">${fmtBytes(e.size)}</td><td class="num">${fmtNum(e.hits)}</td></tr>`));
     fillTable("recent", recent.map((r) =>
-      `<tr><td>${new Date(r.timestamp).toLocaleTimeString()}</td><td>${esc(r.source)}</td><td>${esc(r.clientIp)}</td>
+      `<tr class="clickable" data-id="${r.id}"><td>${new Date(r.timestamp).toLocaleTimeString()}</td><td>${esc(r.source)}</td><td>${esc(r.clientIp)}</td>
        <td>${esc(r.method)}</td><td class="wide" title="${esc(r.url)}">${esc(r.url)}</td><td class="num">${r.status}</td>
        <td><span class="badge ${esc(r.cacheResult)}">${esc(r.cacheResult)}</span></td>
+       <td>${r.tls ? esc(r.tls.version || "TLS") : ""}</td>
        <td class="num">${fmtBytes(r.bytesFromCache + r.bytesFromUpstream)}</td><td class="num">${fmtNum(r.durationMs)}</td></tr>`));
+    const tlsTotal = tls.versions.reduce((n, v) => n + v.requests, 0);
+    fillTable("tls-versions", tls.versions.map((v) =>
+      `<tr><td class="wide">${esc(v.name)}</td><td class="num">${fmtNum(v.requests)}</td><td class="num">${pct(v.requests, tlsTotal)}</td></tr>`));
+    fillTable("tls-issuers", tls.issuers.map((i) =>
+      `<tr><td class="wide" title="${esc(i.issuer)}">${esc(tlsShortName(i.issuer))}</td><td class="num">${fmtNum(i.hosts)}</td></tr>`));
   } catch (err) {
     console.error(err);
   }
@@ -152,6 +159,36 @@ document.querySelectorAll(".range button").forEach((btn) => {
     refresh();
   });
 });
+
+async function showDetails(id) {
+  const { request: r, certificate, host } = await get(`/api/requests/${id}`);
+  $("details-title").textContent = `${r.method} ${r.host}`;
+  let html = `<dl class="kv">
+    <dt>Time</dt><dd>${esc(new Date(r.timestamp).toLocaleString())}</dd>
+    <dt>URL</dt><dd><code class="wrap">${esc(r.url)}</code></dd>
+    <dt>Client</dt><dd>${esc(r.clientIp) || "–"}</dd>
+    <dt>Result</dt><dd>${r.status} · <span class="badge ${esc(r.cacheResult)}">${esc(r.cacheResult)}</span> · ${fmtBytes(r.bytesFromCache + r.bytesFromUpstream)} in ${fmtNum(r.durationMs)} ms</dd>
+  </dl>`;
+  if (r.tls) {
+    html += `<h3>TLS</h3>${tlsSessionHtml(r.tls)}`;
+    if (certificate) {
+      html += `<h3>Certificate</h3>${tlsCertificateHtml(certificate)}`;
+    } else if (host) {
+      html += `<h3>Latest certificate for this host</h3>
+        <p class="help">From a ${esc(host.source)} on ${esc(new Date(host.checkedAt).toLocaleString())} · ${tlsValidationBadge(host.validation)}</p>
+        ${tlsCertificateHtml(host.certificate)}`;
+    }
+  }
+  $("details-body").innerHTML = html;
+  if (!$("details").open) $("details").showModal();
+}
+
+$("recent").addEventListener("click", (e) => {
+  const row = e.target.closest("tr[data-id]");
+  if (row) showDetails(row.dataset.id).catch(console.error);
+});
+$("details-close").addEventListener("click", () => $("details").close());
+$("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
 
 window.addEventListener("resize", () => refresh());
 refresh();

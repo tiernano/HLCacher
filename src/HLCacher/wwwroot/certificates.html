@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLCacher · Certificates</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>HLCacher</h1>
+      <nav><a href="/">Dashboard</a><a href="/certificates.html" aria-current="page">Certificates</a><a href="/bypass.html">Proxy bypass</a><a href="/settings.html">Settings</a></nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head"><h2>Upstream certificates</h2><span class="muted" id="count"></span></div>
+      <p class="help">The latest TLS details for every HTTPS host seen through the proxy. TLS 1.3 encrypts the certificate, so for those hosts HLCacher fetches it with a background handshake once a day.</p>
+      <div class="filters" role="group" aria-label="Filter">
+        <button class="chip" data-filter="" aria-pressed="true">All</button>
+        <button class="chip" data-filter="expiring" aria-pressed="false">Expiring within 14 days</button>
+        <button class="chip" data-filter="invalid" aria-pressed="false">Invalid</button>
+        <button class="chip" data-filter="legacy" aria-pressed="false">TLS 1.2 or older</button>
+      </div>
+      <div class="scroll">
+        <table id="hosts"><thead><tr><th>Host</th><th>Issuer</th><th>Expires</th><th>Certificate</th><th>TLS</th><th>Cipher suite</th><th>Source</th><th>Checked</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="details" aria-labelledby="details-title">
+    <div class="card-head"><h2 id="details-title">Certificate</h2><button class="link" id="details-close">Close</button></div>
+    <div id="details-body"></div>
+  </dialog>
+
+  <script src="tls.js"></script>
+  <script src="certificates.js"></script>
+</body>
+</html>

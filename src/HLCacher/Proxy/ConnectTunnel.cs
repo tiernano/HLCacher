@@ -3,10 +3,12 @@ using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HLCacher.Analytics;
 using HLCacher.Caching;
 using HLCacher.Configuration;
+using HLCacher.Tls;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.Options;
 
@@ -16,7 +18,8 @@ namespace HLCacher.Proxy;
 /// Kestrel connection middleware for the proxy port. Kestrel parses CONNECT but gives the HTTP layer no way
 /// to take over the raw connection, so this looks at the first bytes of each connection: a CONNECT request is
 /// tunnelled here, anything else is handed on to the HTTP pipeline untouched.
-/// HTTPS is tunnelled, not cached; it is logged by host and byte counts.
+/// HTTPS is tunnelled, not cached; it is logged by host and byte counts, plus whatever the plaintext start of the
+/// TLS handshake shows (server name, version, cipher suite, and the certificate for TLS 1.2 and older).
 /// </summary>
 public sealed class ConnectTunnel
 {
@@ -25,13 +28,23 @@ public sealed class ConnectTunnel
     private static readonly byte[] HeaderTerminator = "\r\n\r\n"u8.ToArray();
 
     private readonly RequestLogger _requestLog;
+    private readonly TlsStore _tlsStore;
+    private readonly CertificateProbe _probe;
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<ConnectTunnel> _logger;
 
-    public ConnectTunnel(RequestLogger requestLog, IOptions<HLCacherOptions> options, TimeProvider time, ILogger<ConnectTunnel> logger)
+    public ConnectTunnel(
+        RequestLogger requestLog,
+        TlsStore tlsStore,
+        CertificateProbe probe,
+        IOptions<HLCacherOptions> options,
+        TimeProvider time,
+        ILogger<ConnectTunnel> logger)
     {
         _requestLog = requestLog;
+        _tlsStore = tlsStore;
+        _probe = probe;
         _options = options.Value;
         _time = time;
         _logger = logger;
@@ -184,14 +197,73 @@ public sealed class ConnectTunnel
         await using var network = upstream.GetStream();
         await using var clientStream = new DuplexPipeStream(connection.Transport);
         using var done = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
-        var sent = PumpAsync(clientStream, network, done);
-        var received = PumpAsync(network, clientStream, done);
+        var clientHello = new TlsHandshakeObserver(fromServer: false);
+        var serverHello = new TlsHandshakeObserver(fromServer: true);
+        var sent = PumpAsync(clientStream, network, done, clientHello);
+        var received = PumpAsync(network, clientStream, done, serverHello);
         await Task.WhenAll(sent, received);
 
-        Log(clientIp, host, port, StatusCodes.Status200OK, await sent, await received, started);
+        var tls = await RecordTlsAsync(host, port, clientHello, serverHello);
+        Log(clientIp, host, port, StatusCodes.Status200OK, await sent, await received, started, tls);
     }
 
-    private static async Task<long> PumpAsync(Stream from, Stream to, CancellationTokenSource done)
+    /// <summary>
+    /// Turns what the observers saw into the log's TLS fields, stores the host's TLS state, and asks for a
+    /// certificate probe when the tunnel couldn't see the certificate. Never throws: logging must not fail a tunnel.
+    /// </summary>
+    private async Task<TlsSessionInfo?> RecordTlsAsync(string host, int port, TlsHandshakeObserver client, TlsHandshakeObserver server)
+    {
+        if (client.IsTls != true)
+        {
+            return null;
+        }
+
+        var serverName = client.ClientHello?.ServerName;
+        var session = new TlsSessionInfo(
+            serverName,
+            server.ServerHello?.Version,
+            server.ServerHello?.CipherSuite,
+            server.ServerHello?.Alpn,
+            null,
+            null,
+            null);
+
+        try
+        {
+            var key = TlsStore.HostKey(host, port);
+            if (server.Certificates.Count > 0)
+            {
+                var chain = server.Certificates.Select(X509CertificateLoader.LoadCertificate).ToList();
+                try
+                {
+                    var details = CertificateDetails.From(chain[0], chain);
+                    session = session with
+                    {
+                        CertificateFingerprint = details.Fingerprint,
+                        Validation = CertificateValidation.Validate(serverName ?? host, chain, _time.GetUtcNow()),
+                    };
+                    await _tlsStore.RecordAsync(key, session, details, TlsSources.Tunnel);
+                }
+                finally
+                {
+                    chain.ForEach(c => c.Dispose());
+                }
+            }
+            else if (server.ServerHello is not null)
+            {
+                await _tlsStore.RecordAsync(key, session, null, TlsSources.Tunnel);
+                await _probe.RequestAsync(host, port, serverName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Couldn't record TLS details for {Host}:{Port}", host, port);
+        }
+
+        return session;
+    }
+
+    private static async Task<long> PumpAsync(Stream from, Stream to, CancellationTokenSource done, TlsHandshakeObserver observer)
     {
         long total = 0;
         var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
@@ -200,6 +272,11 @@ public sealed class ConnectTunnel
             int read;
             while ((read = await from.ReadAsync(buffer, done.Token)) > 0)
             {
+                if (!observer.Done)
+                {
+                    observer.Feed(buffer.AsSpan(0, read));
+                }
+
                 await to.WriteAsync(buffer.AsMemory(0, read), done.Token);
                 await to.FlushAsync(done.Token);
                 total += read;
@@ -219,7 +296,7 @@ public sealed class ConnectTunnel
         return total;
     }
 
-    private void Log(string? clientIp, string host, int port, int status, long sent, long received, long started)
+    private void Log(string? clientIp, string host, int port, int status, long sent, long received, long started, TlsSessionInfo? tls = null)
     {
         var target = port == 443 ? host : $"{host}:{port}";
         _requestLog.Log(new RequestLogEntry(
@@ -235,7 +312,8 @@ public sealed class ConnectTunnel
             0,
             sent + received,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            null));
+            null,
+            tls));
     }
 
     private static TrafficCategory CategoryFor(string host) => host switch

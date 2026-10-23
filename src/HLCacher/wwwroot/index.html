@@ -10,7 +10,7 @@
   <header>
     <div class="brand">
       <h1>HLCacher</h1>
-      <nav><a href="/" aria-current="page">Dashboard</a><a href="/bypass.html">Proxy bypass</a><a href="/settings.html">Settings</a></nav>
+      <nav><a href="/" aria-current="page">Dashboard</a><a href="/certificates.html">Certificates</a><a href="/bypass.html">Proxy bypass</a><a href="/settings.html">Settings</a></nav>
     </div>
     <div class="range" role="group" aria-label="Time range">
       <button data-hours="1">1h</button>
@@ -58,16 +58,30 @@
         <h2>Largest cached objects</h2>
         <table id="entries"><thead><tr><th>URL</th><th class="num">Size</th><th class="num">Hits</th></tr></thead><tbody></tbody></table>
       </section>
+      <section class="card">
+        <h2>TLS versions</h2>
+        <table id="tls-versions"><thead><tr><th>Version</th><th class="num">Connections</th><th class="num">Share</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Certificate issuers</h2><a class="more" href="/certificates.html">All certificates</a></div>
+        <table id="tls-issuers"><thead><tr><th>Issuer</th><th class="num">Hosts</th></tr></thead><tbody></tbody></table>
+      </section>
     </div>
 
     <section class="card">
-      <h2>Recent requests</h2>
+      <div class="card-head"><h2>Recent requests</h2><span class="muted">Click a row for details</span></div>
       <div class="scroll">
-        <table id="recent"><thead><tr><th>Time</th><th>Source</th><th>Client</th><th>Method</th><th>URL</th><th class="num">Status</th><th>Cache</th><th class="num">Bytes</th><th class="num">ms</th></tr></thead><tbody></tbody></table>
+        <table id="recent"><thead><tr><th>Time</th><th>Source</th><th>Client</th><th>Method</th><th>URL</th><th class="num">Status</th><th>Cache</th><th>TLS</th><th class="num">Bytes</th><th class="num">ms</th></tr></thead><tbody></tbody></table>
       </div>
     </section>
   </main>
 
+  <dialog id="details" aria-labelledby="details-title">
+    <div class="card-head"><h2 id="details-title">Request</h2><button class="link" id="details-close">Close</button></div>
+    <div id="details-body"></div>
+  </dialog>
+
+  <script src="tls.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

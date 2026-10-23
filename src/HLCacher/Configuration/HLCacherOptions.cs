@@ -41,6 +41,8 @@ public sealed class HLCacherOptions
     /// <summary>Default storage backend. Once saved from the dashboard, the saved settings win.</summary>
     public StorageOptions Storage { get; set; } = new();
 
+    public TlsOptions Tls { get; set; } = new();
+
     public IReadOnlyCollection<int> EffectiveConnectPorts => ConnectPorts.Length == 0 ? [443] : ConnectPorts;
 
     public string CachePath => Path.Combine(DataPath, "cache");
@@ -113,4 +115,16 @@ public sealed class S3Options
 
     /// <summary>Multipart upload part size. Each in-progress download buffers up to two parts in memory.</summary>
     public int PartSizeMb { get; set; } = 16;
+}
+
+public sealed class TlsOptions
+{
+    /// <summary>
+    /// Fetch the certificate of tunnelled hosts with a background TLS handshake when the tunnel couldn't see it
+    /// (TLS 1.3 encrypts it).
+    /// </summary>
+    public bool ProbeCertificates { get; set; } = true;
+
+    /// <summary>How long a host's certificate on record counts as current before it is probed again.</summary>
+    public int ProbeIntervalHours { get; set; } = 24;
 }

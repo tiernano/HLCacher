@@ -142,6 +142,17 @@ http://hlcacher:8080/github-raw/owner/repo/main/install.sh
 
 Every response carries `X-Cache: HIT | MISS | REVALIDATED | STALE | BYPASS`.
 
+## HTTPS details
+
+HTTPS through the proxy port is tunnelled, not decrypted, but HLCacher reads
+the plaintext start of each TLS handshake. It logs the server name, TLS
+version and cipher suite for every connection, and the certificate where it
+can see one. TLS 1.3 encrypts the certificate, so for those hosts HLCacher
+makes one background handshake of its own a day to fetch it
+(`HLCacher__Tls__ProbeCertificates=false` turns that off). Click a row in
+"Recent requests" for a connection's details, or open **Certificates** for
+every host's issuer, expiry and validation result.
+
 ## Develop
 
 ```sh

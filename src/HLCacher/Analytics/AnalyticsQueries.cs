@@ -1,5 +1,7 @@
 using HLCacher.Caching;
 using HLCacher.Storage;
+using HLCacher.Tls;
+using Microsoft.Data.Sqlite;
 
 namespace HLCacher.Analytics;
 
@@ -114,37 +116,74 @@ public sealed class AnalyticsQueries
     {
         await using var connection = _db.Open();
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT ts, source, client_ip, method, host, url, status, cache_result, category,
-                   bytes_cache, bytes_upstream, duration_ms, content_type
-            FROM requests ORDER BY id DESC LIMIT $limit
-            """;
+        command.CommandText = $"SELECT {RequestColumns} FROM requests ORDER BY id DESC LIMIT $limit";
         command.With("$limit", limit);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var entries = new List<RequestLogEntry>();
         while (await reader.ReadAsync(ct))
         {
-            entries.Add(new RequestLogEntry(
-                Database.FromUnixMs(reader.GetInt64(0)),
-                reader.GetString(1),
-                reader.GetNullableString(2),
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetString(5),
-                reader.GetInt32(6),
-                reader.GetString(7),
-                Enum.Parse<TrafficCategory>(reader.GetString(8)),
-                reader.GetInt64(9),
-                reader.GetInt64(10),
-                reader.GetInt64(11),
-                reader.GetNullableString(12)));
+            entries.Add(ReadRequest(reader));
         }
 
         return entries;
     }
 
-    // groupExpression is always one of the constants above, never user input.
-    private async Task<IReadOnlyList<GroupStat>> GroupByAsync(string groupExpression, int hours, int limit, CancellationToken ct)
+    public async Task<RequestLogEntry?> GetRequestAsync(long id, CancellationToken ct)
+    {
+        await using var connection = _db.Open();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT {RequestColumns} FROM requests WHERE id = $id";
+        command.With("$id", id);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadRequest(reader) : null;
+    }
+
+    /// <summary>Requests per negotiated TLS version (HTTPS connections only).</summary>
+    public Task<IReadOnlyList<GroupStat>> GetByTlsVersionAsync(int hours, CancellationToken ct) =>
+        GroupByAsync("tls_version", hours, 20, ct, "tls_version IS NOT NULL");
+
+    private const string RequestColumns = """
+        id, ts, source, client_ip, method, host, url, status, cache_result, category,
+        bytes_cache, bytes_upstream, duration_ms, content_type,
+        tls_sni, tls_version, tls_cipher, tls_alpn, tls_cert, tls_validation, tls_handshake_ms
+        """;
+
+    private static RequestLogEntry ReadRequest(SqliteDataReader reader)
+    {
+        TlsSessionInfo? tls = null;
+        if (!reader.IsDBNull(14) || !reader.IsDBNull(15))
+        {
+            tls = new TlsSessionInfo(
+                reader.GetNullableString(14),
+                reader.GetNullableString(15),
+                reader.GetNullableString(16),
+                reader.GetNullableString(17),
+                reader.GetNullableString(18),
+                reader.GetNullableString(19),
+                reader.IsDBNull(20) ? null : reader.GetInt64(20));
+        }
+
+        return new RequestLogEntry(
+            Database.FromUnixMs(reader.GetInt64(1)),
+            reader.GetString(2),
+            reader.GetNullableString(3),
+            reader.GetString(4),
+            reader.GetString(5),
+            reader.GetString(6),
+            reader.GetInt32(7),
+            reader.GetString(8),
+            Enum.Parse<TrafficCategory>(reader.GetString(9)),
+            reader.GetInt64(10),
+            reader.GetInt64(11),
+            reader.GetInt64(12),
+            reader.GetNullableString(13),
+            tls,
+            reader.GetInt64(0));
+    }
+
+    // groupExpression and filter are always constants from this class, never user input.
+    private async Task<IReadOnlyList<GroupStat>> GroupByAsync(
+        string groupExpression, int hours, int limit, CancellationToken ct, string filter = "1 = 1")
     {
         await using var connection = _db.Open();
         await using var command = connection.CreateCommand();
@@ -154,7 +193,7 @@ public sealed class AnalyticsQueries
                    SUM(CASE WHEN {HitPredicate} THEN 1 ELSE 0 END),
                    SUM(bytes_cache),
                    SUM(bytes_upstream)
-            FROM requests WHERE ts >= $since
+            FROM requests WHERE ts >= $since AND {filter}
             GROUP BY g ORDER BY SUM(bytes_cache) + SUM(bytes_upstream) DESC
             LIMIT $limit
             """;
