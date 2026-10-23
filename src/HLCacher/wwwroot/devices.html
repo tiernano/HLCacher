@@ -35,6 +35,7 @@
           </dd>
           <dt>CA certificate</dt>
           <dd><a id="ca-link" href="/ca.crt" download="hlcacher-ca.crt">Download hlcacher-ca.crt</a>
+            · <a id="ca-profile-link" href="/ca.mobileconfig">iPhone / iPad profile</a>
             <div class="muted"><span id="ca-subject"></span> · expires <span id="ca-expiry"></span></div>
             <div class="muted">SHA-256 <code class="wrap" id="ca-fp"></code></div></dd>
           <dt>Profile ports</dt><dd id="profile-ports" class="muted">none</dd>
@@ -46,6 +47,7 @@
             <dt>RHEL / Fedora</dt><dd><code class="wrap">curl -o /etc/pki/ca-trust/source/anchors/hlcacher.crt <span class="ca-url"></span> &amp;&amp; update-ca-trust</code></dd>
             <dt>Alpine</dt><dd><code class="wrap">apk add ca-certificates &amp;&amp; curl -o /usr/local/share/ca-certificates/hlcacher.crt <span class="ca-url"></span> &amp;&amp; update-ca-certificates</code></dd>
             <dt>macOS</dt><dd><code class="wrap">sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain hlcacher-ca.crt</code></dd>
+            <dt>iPhone / iPad</dt><dd>Open <code class="wrap"><span class="ca-profile-url"></span></code> in Safari and allow the download. Install it in Settings → General → VPN &amp; Device Management (it shows as "Not Verified", which is expected). Then turn on full trust: Settings → General → About → Certificate Trust Settings → HLCacher CA. Without that last step iOS installs the certificate but doesn't trust it.</dd>
             <dt>Windows</dt><dd><code class="wrap">certutil -addstore -f Root hlcacher-ca.crt</code></dd>
             <dt>Docker daemon</dt><dd>Uses the host's store: install it there and restart Docker.</dd>
             <dt>Firefox</dt><dd>Set <code>security.enterprise_roots.enabled</code> to true, or import it under Settings → Certificates.</dd>

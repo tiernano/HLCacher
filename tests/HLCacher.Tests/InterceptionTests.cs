@@ -179,6 +179,21 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
+    public void Apple_profile_holds_the_ca_and_is_stable_for_the_same_ca()
+    {
+        using var ca = new CertificateAuthority(Options(new TlsOptions { Enabled = true }), TimeProvider.System, NullLogger<CertificateAuthority>.Instance);
+
+        var profile = AppleProfile.Build(ca.Certificate);
+        var plist = System.Xml.Linq.XDocument.Parse(profile, System.Xml.Linq.LoadOptions.None);
+        var data = plist.Descendants("data").Single().Value;
+
+        Assert.Equal(ca.Certificate.RawData, Convert.FromBase64String(data));
+        Assert.Contains("<string>com.apple.security.root</string>", profile);
+        Assert.Contains("<string>Configuration</string>", profile);
+        Assert.Equal(profile, AppleProfile.Build(ca.Certificate));
+    }
+
+    [Fact]
     public void Ca_is_created_once_with_a_private_key_file_and_signs_leaves()
     {
         var options = Options(new TlsOptions { Enabled = true });

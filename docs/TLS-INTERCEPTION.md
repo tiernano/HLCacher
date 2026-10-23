@@ -163,7 +163,8 @@ Handshake outcomes from step 5 onwards feed pinning detection.
   10-year validity, subject `CN=HLCacher CA (<hostname>)`, stored in
   `/data/ca/ca.crt` and `/data/ca/ca.key` (mode `0600`). The key never leaves
   that folder and is never served by the API.
-- `GET /ca.crt` (and `/ca.pem`) on the web port serves the public certificate,
+- `GET /ca.crt` (and `/ca.pem`, plus `/ca.mobileconfig` as an Apple
+  configuration profile for iPhone/iPad) on the web port serves the public certificate,
   with install steps on the dashboard for Debian/Ubuntu
   (`/usr/local/share/ca-certificates` + `update-ca-certificates`), RHEL,
   Windows (`certutil -addstore Root`), macOS (Keychain, "Always Trust"),

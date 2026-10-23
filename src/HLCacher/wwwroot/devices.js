@@ -73,6 +73,7 @@ async function loadTls() {
     $("ca-expiry").textContent = new Date(tls.ca.notAfter).toLocaleDateString();
     $("ca-fp").textContent = tls.ca.fingerprint;
     document.querySelectorAll(".ca-url").forEach((el) => (el.textContent = tls.ca.url));
+    document.querySelectorAll(".ca-profile-url").forEach((el) => (el.textContent = tls.ca.profileUrl));
   }
 }
 
