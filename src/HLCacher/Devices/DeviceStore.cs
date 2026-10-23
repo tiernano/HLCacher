@@ -81,6 +81,7 @@ public sealed class DeviceStore
     private readonly Database _db;
     private readonly TimeProvider _time;
     private readonly TlsOptions _options;
+    private readonly Lock _reloadLock = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _touched = new();
     private volatile Snapshot _snapshot = Snapshot.Empty;
 
@@ -97,7 +98,15 @@ public sealed class DeviceStore
 
     public bool IsAllowlisted(string host) => _snapshot.Allowlist.Matches(host);
 
-    public bool IsPassthrough(string host) => _snapshot.Passthrough.Matches(host);
+    public bool IsPassthrough(string host)
+    {
+        if (_time.GetUtcNow() >= _snapshot.NextExpiry)
+        {
+            Reload(); // an entry has expired since the last reload
+        }
+
+        return _snapshot.Passthrough.Matches(host);
+    }
 
     public string CaStateOf(string deviceId)
     {
@@ -398,34 +407,23 @@ public sealed class DeviceStore
         long? expires = _options.LearnedExpiryDays > 0 ? Database.ToUnixMs(now.AddDays(_options.LearnedExpiryDays)) : null;
         await using (var connection = _db.Open())
         {
-            string? devicesJson = null;
-            await using (var read = connection.CreateCommand())
-            {
-                read.CommandText = "SELECT devices FROM tls_passthrough WHERE pattern = $pattern";
-                read.With("$pattern", rule.Pattern);
-                devicesJson = await read.ExecuteScalarAsync(ct) as string;
-            }
-
-            var devices = ParseDevices(devicesJson).ToList();
-            if (!devices.Contains(deviceId))
-            {
-                devices.Add(deviceId);
-            }
-
+            // The device list is merged in the statement itself, so two devices learning a host at once both stay in it.
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO tls_passthrough (pattern, source, reason, devices, created_at, last_seen, expires_at)
-                VALUES ($pattern, 'learned', $reason, $devices, $now, $now, $expires)
+                VALUES ($pattern, 'learned', $reason, json_array($device), $now, $now, $expires)
                 ON CONFLICT (pattern) DO UPDATE SET
                     enabled = 1,
-                    devices = excluded.devices,
+                    devices = CASE
+                        WHEN EXISTS (SELECT 1 FROM json_each(coalesce(devices, '[]')) WHERE value = $device) THEN devices
+                        ELSE json_insert(coalesce(devices, '[]'), '$[#]', $device) END,
                     last_seen = excluded.last_seen,
                     reason = CASE WHEN source = 'learned' THEN excluded.reason ELSE reason END,
                     expires_at = CASE WHEN source = 'learned' THEN excluded.expires_at ELSE expires_at END
                 """;
             command.With("$pattern", rule.Pattern)
                 .With("$reason", reason)
-                .With("$devices", System.Text.Json.JsonSerializer.Serialize(devices))
+                .With("$device", deviceId)
                 .With("$now", Database.ToUnixMs(now))
                 .With("$expires", expires);
             await command.ExecuteNonQueryAsync(ct);
@@ -477,6 +475,15 @@ public sealed class DeviceStore
     /// <summary>Rebuilds the in-memory snapshot from the database.</summary>
     public void Reload()
     {
+        // Serialised so a slower reload can't publish an older snapshot over a newer one.
+        lock (_reloadLock)
+        {
+            ReloadLocked();
+        }
+    }
+
+    private void ReloadLocked()
+    {
         using var connection = _db.Open();
 
         var modes = new Dictionary<string, TlsMode?>(StringComparer.OrdinalIgnoreCase);
@@ -501,6 +508,7 @@ public sealed class DeviceStore
 
         var now = _time.GetUtcNow();
         var passthrough = new List<string>();
+        var nextExpiry = DateTimeOffset.MaxValue;
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT pattern, source, category, expires_at FROM tls_passthrough WHERE enabled = 1";
@@ -511,6 +519,10 @@ public sealed class DeviceStore
                 if (IsActive(reader.GetString(1), reader.GetNullableString(2), expires, now))
                 {
                     passthrough.Add(reader.GetString(0));
+                    if (expires < nextExpiry)
+                    {
+                        nextExpiry = expires.Value;
+                    }
                 }
             }
         }
@@ -548,7 +560,8 @@ public sealed class DeviceStore
             HostMatcher.FromPatterns(ReadPatterns(connection, "SELECT pattern FROM tls_intercept_hosts")),
             HostMatcher.FromPatterns(passthrough),
             caStates,
-            defaultMode);
+            defaultMode,
+            nextExpiry);
     }
 
     /// <summary>Normalises an IPv4 CIDR (or single address) for an IP rule.</summary>
@@ -732,10 +745,12 @@ public sealed class DeviceStore
         HostMatcher Allowlist,
         HostMatcher Passthrough,
         IReadOnlyDictionary<string, (string State, DateTimeOffset At)> CaStates,
-        TlsMode DefaultMode)
+        TlsMode DefaultMode,
+        DateTimeOffset NextExpiry)
     {
         public static readonly Snapshot Empty = new(
-            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, new Dictionary<string, (string, DateTimeOffset)>(), TlsMode.Off);
+            new Dictionary<string, TlsMode?>(), [], HostMatcher.Empty, HostMatcher.Empty, new Dictionary<string, (string, DateTimeOffset)>(),
+            TlsMode.Off, DateTimeOffset.MaxValue);
 
         public DeviceRule? RuleFor(string ip)
         {
