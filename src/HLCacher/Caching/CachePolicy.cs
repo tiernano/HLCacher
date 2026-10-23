@@ -124,9 +124,13 @@ public static partial class CachePolicy
     /// <summary>
     /// Returns how long a response stays fresh, or null if it must not be stored.
     /// </summary>
-    public static TimeSpan? Freshness(CacheRule rule, HttpResponseMessage response, DateTimeOffset now)
+    public static TimeSpan? Freshness(CacheRule rule, HttpResponseMessage response, DateTimeOffset now) =>
+        response.StatusCode == System.Net.HttpStatusCode.OK ? HeaderFreshness(rule, response, now) : null;
+
+    /// <summary>Freshness from the rule and the response headers alone, whatever the status (a 304 carries them too).</summary>
+    public static TimeSpan? HeaderFreshness(CacheRule rule, HttpResponseMessage response, DateTimeOffset now)
     {
-        if (rule.Mode == CacheMode.Bypass || response.StatusCode != System.Net.HttpStatusCode.OK)
+        if (rule.Mode == CacheMode.Bypass)
         {
             return null;
         }

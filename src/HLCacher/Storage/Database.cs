@@ -76,6 +76,7 @@ public sealed class Database
             name       TEXT,
             tls_mode   TEXT,
             ca_state   TEXT NOT NULL DEFAULT 'unknown',
+            ca_state_at INTEGER,
             last_ip    TEXT,
             first_seen INTEGER NOT NULL,
             last_seen  INTEGER NOT NULL
@@ -132,6 +133,7 @@ public sealed class Database
         ("requests", "tls_validation", "TEXT"),
         ("requests", "tls_handshake_ms", "INTEGER"),
         ("requests", "device", "TEXT"),
+        ("devices", "ca_state_at", "INTEGER"),
     ];
 
     private readonly string _connectionString;

@@ -36,6 +36,7 @@ public sealed class CachingFetcher
 {
     private const int BufferSize = 128 * 1024;
 
+
     private readonly CacheStore _store;
     private readonly RequestLogger _requestLog;
     private readonly KeyedLock _locks = new();
@@ -57,6 +58,12 @@ public sealed class CachingFetcher
         _logger = logger;
     }
 
+    /// <summary>
+    /// How long an upstream body may send nothing before the fetch fails. HttpClient.Timeout stops applying once response
+    /// headers arrive, and a cache fill holds the key's lock, so without this a stalled upstream blocks the URL for good.
+    /// </summary>
+    public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
     public async Task ServeAsync(HttpContext context, UpstreamRequest request)
     {
         var started = Stopwatch.GetTimestamp();
@@ -64,13 +71,26 @@ public sealed class CachingFetcher
         {
             await ServeCoreAsync(context, request, started);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
+        catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
         {
-            _logger.LogDebug("Upstream request to {Url} failed: {Message}", request.Url, ex.Message);
+            if (ex is HttpRequestException or TaskCanceledException or IOException or TimeoutException)
+            {
+                _logger.LogDebug("Upstream request to {Url} failed: {Message}", request.Url, ex.Message);
+            }
+            else
+            {
+                _logger.LogWarning(ex, "Serving {Url} failed", request.Url);
+            }
+
             if (!context.Response.HasStarted)
             {
                 context.Response.Clear();
                 context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            }
+            else
+            {
+                // Ending the response normally would pass a truncated body off as complete.
+                context.Abort();
             }
 
             Log(context, request, StatusCodes.Status502BadGateway, CacheResults.Error, 0, 0, started, null);
@@ -91,11 +111,12 @@ public sealed class CachingFetcher
         {
             if (entry.IsFresh(_time.GetUtcNow()))
             {
-                await ServeEntryAsync(context, request, entry, CacheResults.Hit, started);
-                return;
+                if (await ServeEntryAsync(context, request, entry, CacheResults.Hit, started))
+                {
+                    return;
+                }
             }
-
-            if (entry.HasValidators && await TryRevalidateAsync(context, request, entry, started))
+            else if (entry.HasValidators && await TryRevalidateAsync(context, request, entry, started))
             {
                 return;
             }
@@ -119,9 +140,9 @@ public sealed class CachingFetcher
         {
             // Another request may have filled the cache while this one waited for the lock.
             entry = await LookupAsync(request);
-            if (entry is not null && entry.IsFresh(_time.GetUtcNow()))
+            if (entry is not null && entry.IsFresh(_time.GetUtcNow()) &&
+                await ServeEntryAsync(context, request, entry, CacheResults.Hit, started))
             {
-                await ServeEntryAsync(context, request, entry, CacheResults.Hit, started);
                 return;
             }
 
@@ -153,58 +174,62 @@ public sealed class CachingFetcher
         {
             // Upstream unreachable: a stale copy beats an error, which matters when the internet link is down.
             _logger.LogInformation("Serving stale {Url}: {Message}", request.Url, ex.Message);
-            await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
-            return true;
+            return await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
         }
 
         using var _ = response;
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
-            var ttl = request.Rule.Mode == CacheMode.Standard ? CachePolicy.ShortTtl : request.Rule.Ttl;
+            // A 304 carries the object's current cache headers; without any, keep revalidating every few minutes.
+            var ttl = CachePolicy.HeaderFreshness(request.Rule, response, _time.GetUtcNow()) ?? CachePolicy.ShortTtl;
             await _store.RefreshAsync(entry.Key, ttl);
-            await ServeEntryAsync(context, request, entry, CacheResults.Revalidated, started);
-            return true;
+            return await ServeEntryAsync(context, request, entry, CacheResults.Revalidated, started);
         }
 
-        if (response.StatusCode == HttpStatusCode.OK)
+        if ((int)response.StatusCode >= 500)
         {
-            using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
-            {
-                await StoreAndServeAsync(context, request, response, started);
-            }
-
-            return true;
+            _logger.LogInformation("Serving stale {Url}: upstream answered {Status}", request.Url, (int)response.StatusCode);
+            return await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
         }
 
-        // Anything else (an upstream error, say): fall back to the normal miss path.
-        return false;
+        // A new copy, or an answer like 404 that is passed on as it is (not stored) rather than asked for again.
+        using (await _locks.AcquireAsync(request.CacheKey, context.RequestAborted))
+        {
+            await StoreAndServeAsync(context, request, response, started);
+        }
+
+        return true;
     }
 
-    private async Task ServeEntryAsync(HttpContext context, UpstreamRequest request, CacheEntry entry, string result, long started)
+    /// <summary>Serves a cached copy; false (with nothing written) if its blob can't be opened, so the caller fetches instead.</summary>
+    private async Task<bool> ServeEntryAsync(HttpContext context, UpstreamRequest request, CacheEntry entry, string result, long started)
     {
+        Stream body;
+        try
+        {
+            body = await _store.Blobs.OpenReadAsync(entry.BlobName, entry.Size, context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Evicted (or deleted) between the lookup and now.
+            _logger.LogInformation("Cached copy of {Url} can't be read, fetching it again: {Message}", request.Url, ex.Message);
+            return false;
+        }
+
         HeaderUtil.ApplyStoredHeaders(entry.Headers, context.Response);
         context.Response.Headers["X-Cache"] = result;
 
         EntityTagHeaderValue.TryParse(entry.ETag, out var etag);
         DateTimeOffset? lastModified = DateTimeOffset.TryParse(entry.LastModified, out var lm) ? lm : null;
-        var contentType = entry.ContentType ?? "application/octet-stream";
-        var blobs = _store.Blobs;
-        var localPath = blobs.LocalPath(entry.BlobName);
-        var file = localPath is not null
-            ? Results.File(localPath, contentType, lastModified: lastModified, entityTag: etag, enableRangeProcessing: true)
-            : Results.Stream(
-                await blobs.OpenReadAsync(entry.BlobName, entry.Size, context.RequestAborted),
-                contentType,
-                lastModified: lastModified,
-                entityTag: etag,
-                enableRangeProcessing: true);
-        await file.ExecuteAsync(context);
+        await Results.Stream(body, entry.ContentType ?? "application/octet-stream", lastModified: lastModified, entityTag: etag,
+            enableRangeProcessing: true).ExecuteAsync(context);
 
         await _store.TouchAsync(entry.Key);
         var bytes = HttpMethods.IsHead(context.Request.Method) || context.Response.StatusCode == StatusCodes.Status304NotModified
             ? 0
             : context.Response.ContentLength ?? entry.Size;
         Log(context, request, context.Response.StatusCode, result, bytes, 0, started, entry.ContentType);
+        return true;
     }
 
     private async Task StoreAndServeAsync(HttpContext context, UpstreamRequest request, HttpResponseMessage response, long started)
@@ -235,7 +260,7 @@ public sealed class CachingFetcher
         try
         {
             int read;
-            while ((read = await upstream.ReadAsync(buffer, CancellationToken.None)) > 0)
+            while ((read = await ReadUpstreamAsync(upstream, buffer)) > 0)
             {
                 total += read;
                 if (writer is not null && total > maxObjectBytes)
@@ -421,14 +446,14 @@ public sealed class CachingFetcher
     }
 
     /// <summary>Copies a body of unknown length into the cache, giving up once it outgrows the size limit.</summary>
-    private static async Task CopyLimitedAsync(Stream source, Stream destination, long limit)
+    private async Task CopyLimitedAsync(Stream source, Stream destination, long limit)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         try
         {
             long total = 0;
             int read;
-            while ((read = await source.ReadAsync(buffer)) > 0)
+            while ((read = await ReadUpstreamAsync(source, buffer)) > 0)
             {
                 total += read;
                 if (total > limit)
@@ -442,6 +467,20 @@ public sealed class CachingFetcher
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>Reads an upstream body, throwing a TimeoutException if nothing arrives within the idle timeout.</summary>
+    private async ValueTask<int> ReadUpstreamAsync(Stream upstream, Memory<byte> buffer)
+    {
+        using var idle = new CancellationTokenSource(UpstreamIdleTimeout);
+        try
+        {
+            return await upstream.ReadAsync(buffer, idle.Token);
+        }
+        catch (OperationCanceledException) when (idle.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Upstream sent nothing for {UpstreamIdleTimeout.TotalSeconds:0} seconds.");
         }
     }
 
