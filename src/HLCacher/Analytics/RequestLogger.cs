@@ -1,0 +1,161 @@
+using System.Threading.Channels;
+using HLCacher.Caching;
+using HLCacher.Configuration;
+using HLCacher.Storage;
+using Microsoft.Extensions.Options;
+
+namespace HLCacher.Analytics;
+
+public static class CacheResults
+{
+    public const string Hit = "HIT";
+    public const string Miss = "MISS";
+    public const string Revalidated = "REVALIDATED";
+    public const string Stale = "STALE";
+    public const string Bypass = "BYPASS";
+    public const string Tunnel = "TUNNEL";
+    public const string Error = "ERROR";
+}
+
+public static class Sources
+{
+    public const string Proxy = "proxy";
+    public const string Tunnel = "tunnel";
+    public const string Registry = "registry";
+    public const string GitHub = "github";
+}
+
+public sealed record RequestLogEntry(
+    DateTimeOffset Timestamp,
+    string Source,
+    string? ClientIp,
+    string Method,
+    string Host,
+    string Url,
+    int Status,
+    string CacheResult,
+    TrafficCategory Category,
+    long BytesFromCache,
+    long BytesFromUpstream,
+    long DurationMs,
+    string? ContentType);
+
+/// <summary>
+/// Queues request log entries and writes them to SQLite in batches, so logging never blocks a request.
+/// Also prunes entries older than the retention period.
+/// </summary>
+public sealed class RequestLogger : BackgroundService
+{
+    private readonly Channel<RequestLogEntry> _channel = Channel.CreateBounded<RequestLogEntry>(
+        new BoundedChannelOptions(50_000) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+
+    private readonly Database _db;
+    private readonly HLCacherOptions _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger<RequestLogger> _logger;
+
+    public RequestLogger(Database db, IOptions<HLCacherOptions> options, TimeProvider time, ILogger<RequestLogger> logger)
+    {
+        _db = db;
+        _options = options.Value;
+        _time = time;
+        _logger = logger;
+    }
+
+    public void Log(RequestLogEntry entry) => _channel.Writer.TryWrite(entry);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var lastPrune = DateTimeOffset.MinValue;
+        var batch = new List<RequestLogEntry>(500);
+        try
+        {
+            while (await _channel.Reader.WaitToReadAsync(stoppingToken))
+            {
+                while (batch.Count < 500 && _channel.Reader.TryRead(out var entry))
+                {
+                    batch.Add(entry);
+                }
+
+                await WriteBatchAsync(batch);
+                batch.Clear();
+
+                if (_time.GetUtcNow() - lastPrune > TimeSpan.FromHours(1))
+                {
+                    await PruneAsync();
+                    lastPrune = _time.GetUtcNow();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+
+        // Flush whatever is left on shutdown.
+        while (_channel.Reader.TryRead(out var entry))
+        {
+            batch.Add(entry);
+        }
+
+        await WriteBatchAsync(batch);
+    }
+
+    private async Task WriteBatchAsync(List<RequestLogEntry> batch)
+    {
+        if (batch.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var connection = _db.Open();
+            await using var transaction = connection.BeginTransaction();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO requests (ts, source, client_ip, method, host, url, status, cache_result, category,
+                                      bytes_cache, bytes_upstream, duration_ms, content_type)
+                VALUES ($ts, $source, $ip, $method, $host, $url, $status, $result, $category,
+                        $bcache, $bup, $duration, $ct)
+                """;
+            foreach (var e in batch)
+            {
+                command.Parameters.Clear();
+                command.With("$ts", Database.ToUnixMs(e.Timestamp))
+                    .With("$source", e.Source)
+                    .With("$ip", e.ClientIp)
+                    .With("$method", e.Method)
+                    .With("$host", e.Host)
+                    .With("$url", e.Url)
+                    .With("$status", e.Status)
+                    .With("$result", e.CacheResult)
+                    .With("$category", e.Category.ToString())
+                    .With("$bcache", e.BytesFromCache)
+                    .With("$bup", e.BytesFromUpstream)
+                    .With("$duration", e.DurationMs)
+                    .With("$ct", e.ContentType);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to write {Count} request log entries", batch.Count);
+        }
+    }
+
+    private async Task PruneAsync()
+    {
+        var cutoff = _time.GetUtcNow() - TimeSpan.FromDays(_options.LogRetentionDays);
+        await using var connection = _db.Open();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM requests WHERE ts < $cutoff";
+        command.With("$cutoff", Database.ToUnixMs(cutoff));
+        var deleted = await command.ExecuteNonQueryAsync();
+        if (deleted > 0)
+        {
+            _logger.LogInformation("Pruned {Count} request log entries older than {Cutoff}", deleted, cutoff);
+        }
+    }
+}

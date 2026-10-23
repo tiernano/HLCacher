@@ -1,0 +1,57 @@
+namespace HLCacher.Configuration;
+
+public sealed class HLCacherOptions
+{
+    public const string SectionName = "HLCacher";
+
+    /// <summary>Port for the forward HTTP proxy (clients set http_proxy to this).</summary>
+    public int ProxyPort { get; set; } = 3128;
+
+    /// <summary>Port for the dashboard, API and pull-through endpoints.</summary>
+    public int WebPort { get; set; } = 8080;
+
+    /// <summary>Root folder for the cache blobs and the SQLite database.</summary>
+    public string DataPath { get; set; } = "/data";
+
+    public long MaxCacheSizeMb { get; set; } = 100 * 1024;
+
+    public long MaxObjectSizeMb { get; set; } = 20 * 1024;
+
+    public int LogRetentionDays { get; set; } = 30;
+
+    public bool AllowConnect { get; set; } = true;
+
+    /// <summary>Ports CONNECT may tunnel to. Empty means 443 only.</summary>
+    public int[] ConnectPorts { get; set; } = [];
+
+    public RegistryOptions Registry { get; set; } = new();
+
+    public GitHubOptions GitHub { get; set; } = new();
+
+    public long MaxCacheSizeBytes => MaxCacheSizeMb * 1024 * 1024;
+
+    public long MaxObjectSizeBytes => MaxObjectSizeMb * 1024 * 1024;
+
+    public IReadOnlyCollection<int> EffectiveConnectPorts => ConnectPorts.Length == 0 ? [443] : ConnectPorts;
+
+    public string CachePath => Path.Combine(DataPath, "cache");
+
+    public string DatabasePath => Path.Combine(DataPath, "hlcacher.db");
+}
+
+public sealed class RegistryOptions
+{
+    /// <summary>Registry used for /v2/ requests without an ns parameter.</summary>
+    public string DefaultUpstream { get; set; } = "registry-1.docker.io";
+
+    /// <summary>Optional Docker Hub credentials, used when fetching tokens from auth.docker.io.</summary>
+    public string? Username { get; set; }
+
+    public string? Password { get; set; }
+}
+
+public sealed class GitHubOptions
+{
+    /// <summary>Optional token sent to github.com to raise rate limits.</summary>
+    public string? Token { get; set; }
+}
