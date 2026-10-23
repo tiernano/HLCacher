@@ -212,7 +212,7 @@ async function showDetails(id) {
       html += `<h3>Certificate</h3>${tlsCertificateHtml(certificate)}`;
     } else if (host) {
       html += `<h3>Latest certificate for this host</h3>
-        <p class="help">From a ${esc(host.source)} on ${esc(new Date(host.checkedAt).toLocaleString())} · ${tlsValidationBadge(host.validation)}</p>
+        <p class="help">From a ${esc(host.source)}${new Date(host.checkedAt).getTime() > 0 ? ` on ${esc(new Date(host.checkedAt).toLocaleString())}` : ""} · ${tlsValidationBadge(host.validation)}</p>
         ${tlsCertificateHtml(host.certificate)}`;
     }
   }
