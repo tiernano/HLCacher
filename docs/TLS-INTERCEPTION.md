@@ -453,12 +453,14 @@ setup steps.
   hosts. Requests with `Authorization` or cookies are already never cached;
   the request log stores URL and metadata only, never bodies or headers, and
   that stays true for intercepted traffic.
-- The dashboard has no login (decided for now). Once interception exists,
-  anyone on the LAN who can open the dashboard can switch on interception for
-  any host. Phase T1 should ship with at least the client-IP restriction on
-  the web port, or dashboard auth, before `Tls:Mode` can be changed from the
-  UI. Until then it's config-file only. Proxy usernames identify devices;
-  they are not authentication, since anyone can type any name.
+- The dashboard has no login (decided for now), and device modes are
+  picked in the UI (requested). So anyone on the LAN who can open the
+  dashboard can change which devices get decrypted. Two things limit that:
+  interception itself only turns on with `Tls:Enabled` in the config file,
+  and decrypting only works for a device that already trusts the CA. Adding
+  dashboard auth or a client-IP restriction on the web port is still worth
+  doing before relying on this on a shared network. Proxy usernames identify
+  devices; they are not authentication, since anyone can type any name.
 - Upstream certificates are always validated (step 4). There is no "ignore
   upstream errors" switch; invalid upstreams are tunnelled so the client
   decides.
@@ -472,11 +474,13 @@ setup steps.
 - **T1, interception core**: CA generation and download, leaf minting, the
   ClientHello parser, upstream-first handshake with fallback to tunnel,
   device identification (username, profile ports, IP rules), per-device
-  modes, the Devices page, HTTP/1.1 only, hand-off to the existing pipeline,
-  `tls` and `device` columns in the log.
+  modes, the Devices & TLS page with the interception allowlist and a
+  manual passthrough list, HTTP/1.1 only, hand-off to the existing pipeline,
+  `device` column in the log. Clients that reject HLCacher's certificate are
+  logged as `client_rejected`.
 - **T2, pinning detection**: outcome classification, learning rule,
-  untrusted-device detection, seed list, `tls_passthrough` table, dashboard
-  section.
+  untrusted-device detection, seed list, learned entries in
+  `tls_passthrough`.
 - **T3, polish**: HTTP/2 to clients (ALPN `h2`, set Kestrel's
   `ITlsApplicationProtocolFeature` before `next`), constrained CA, Prometheus
   counters for handshake outcomes.

@@ -65,7 +65,7 @@ public static class PacEndpoints
         var pac = options.Value.Pac;
         var script = PacGenerator.Generate(
             entries.Select(Parse).OfType<BypassRule>(),
-            ProxyAddress(context, options.Value),
+            ProfileAddress(ProxyAddress(context, options.Value), context.Request.Query["mode"], options.Value),
             pac.FallbackDirect,
             pac.ResolveHostnames,
             time.GetUtcNow());
@@ -73,6 +73,22 @@ public static class PacEndpoints
         // Clients should pick up list changes without a restart.
         context.Response.Headers.CacheControl = "no-cache";
         return Results.Text(script, PacGenerator.ContentType);
+    }
+
+    /// <summary>
+    /// /proxy.pac?mode=all points the client at the profile port with that TLS mode, so a device whose system
+    /// settings only take a PAC URL can still pick its mode when HLCacher can't tell devices apart.
+    /// </summary>
+    public static string ProfileAddress(string address, string? mode, HLCacherOptions options)
+    {
+        if (string.IsNullOrEmpty(mode))
+        {
+            return address;
+        }
+
+        var profile = options.Tls.ProfilePorts.FirstOrDefault(p => p.Value.ToString().Equals(mode, StringComparison.OrdinalIgnoreCase));
+        var colon = address.LastIndexOf(':');
+        return profile.Key > 0 && colon > 0 ? $"{address[..colon]}:{profile.Key}" : address;
     }
 
     private static BypassRule? Parse(BypassEntry entry) =>

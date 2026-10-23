@@ -2,12 +2,15 @@ using System.Buffers;
 using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HLCacher.Analytics;
 using HLCacher.Caching;
 using HLCacher.Configuration;
+using HLCacher.Devices;
 using HLCacher.Tls;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.Options;
@@ -27,9 +30,15 @@ public sealed class ConnectTunnel
     private static readonly byte[] ConnectPrefix = "CONNECT "u8.ToArray();
     private static readonly byte[] HeaderTerminator = "\r\n\r\n"u8.ToArray();
 
+    /// <summary>Validation value logged when the client refused HLCacher's certificate.</summary>
+    public const string ClientRejected = "client_rejected";
+
     private readonly RequestLogger _requestLog;
     private readonly TlsStore _tlsStore;
     private readonly CertificateProbe _probe;
+    private readonly DeviceStore _devices;
+    private readonly TlsInterceptor _interceptor;
+    private readonly IServiceProvider _services;
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<ConnectTunnel> _logger;
@@ -38,6 +47,9 @@ public sealed class ConnectTunnel
         RequestLogger requestLog,
         TlsStore tlsStore,
         CertificateProbe probe,
+        DeviceStore devices,
+        TlsInterceptor interceptor,
+        IServiceProvider services,
         IOptions<HLCacherOptions> options,
         TimeProvider time,
         ILogger<ConnectTunnel> logger)
@@ -45,6 +57,9 @@ public sealed class ConnectTunnel
         _requestLog = requestLog;
         _tlsStore = tlsStore;
         _probe = probe;
+        _devices = devices;
+        _interceptor = interceptor;
+        _services = services;
         _options = options.Value;
         _time = time;
         _logger = logger;
@@ -63,7 +78,7 @@ public sealed class ConnectTunnel
 
             if (header is not null)
             {
-                await TunnelAsync(connection, header);
+                await TunnelAsync(connection, header, next);
             }
         }
         catch (Exception ex) when (IsDisconnect(ex))
@@ -149,7 +164,7 @@ public sealed class ConnectTunnel
         return true;
     }
 
-    private async Task TunnelAsync(ConnectionContext connection, string header)
+    private async Task TunnelAsync(ConnectionContext connection, string header, ConnectionDelegate next)
     {
         var started = Stopwatch.GetTimestamp();
         var output = connection.Transport.Output;
@@ -157,6 +172,9 @@ public sealed class ConnectTunnel
         var clientIp = (connection.RemoteEndPoint as IPEndPoint)?.Address is { } a
             ? (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString()
             : null;
+        var device = _devices.Resolve(
+            ProxyUser.FromConnectHeader(header), (connection.LocalEndPoint as IPEndPoint)?.Port ?? 0, clientIp);
+        _devices.Touch(device);
 
         if (!TryParseTarget(requestLine, out var host, out var port))
         {
@@ -167,44 +185,193 @@ public sealed class ConnectTunnel
         if (!_options.AllowLoopbackTargets && ProxyTargets.IsLoopback(host))
         {
             await WriteStatusAsync(output, "502 Bad Gateway");
-            Log(clientIp, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
+            Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
             return;
         }
 
         if (!_options.AllowConnect || !_options.EffectiveConnectPorts.Contains(port))
         {
             await WriteStatusAsync(output, "403 Forbidden");
-            Log(clientIp, host, port, StatusCodes.Status403Forbidden, 0, 0, started);
+            Log(clientIp, device, host, port, StatusCodes.Status403Forbidden, 0, 0, started);
             return;
         }
 
-        using var upstream = new TcpClient { NoDelay = true };
+        var upstream = await ConnectAsync(host, port);
+        if (upstream is null)
+        {
+            await WriteStatusAsync(output, "502 Bad Gateway");
+            Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
+            return;
+        }
+
+        try
+        {
+            await WriteStatusAsync(output, "200 Connection Established");
+
+            var clientHello = new TlsHandshakeObserver(fromServer: false);
+            if (_interceptor.MayIntercept(device))
+            {
+                clientHello = await TlsInterceptor.PeekClientHelloAsync(connection.Transport.Input, connection.ConnectionClosed);
+                var reason = _interceptor.ReasonToTunnel(host, clientHello.ClientHello, device);
+                _logger.LogDebug("CONNECT {Host}:{Port} from {Device}: {Decision}", host, port, device.Id, reason ?? "intercept");
+                if (reason is null)
+                {
+                    var serverName = clientHello.ClientHello?.ServerName ?? host;
+                    var intercepted = await TryInterceptAsync(connection, next, upstream, host, port, serverName, device, clientIp, started);
+                    if (intercepted)
+                    {
+                        return;
+                    }
+
+                    // The upstream check used up the connection; tunnel on a fresh one.
+                    upstream.Dispose();
+                    upstream = await ConnectAsync(host, port);
+                    if (upstream is null)
+                    {
+                        return;
+                    }
+                }
+            }
+
+            await PumpTunnelAsync(connection, upstream, clientHello, clientIp, device, host, port, started);
+        }
+        finally
+        {
+            upstream?.Dispose();
+        }
+    }
+
+    private async Task<TcpClient?> ConnectAsync(string host, int port)
+    {
+        var upstream = new TcpClient { NoDelay = true };
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await upstream.ConnectAsync(host, port, timeout.Token);
+            return upstream;
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException)
         {
             _logger.LogDebug("CONNECT to {Host}:{Port} failed: {Message}", host, port, ex.Message);
-            await WriteStatusAsync(output, "502 Bad Gateway");
-            Log(clientIp, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
-            return;
+            upstream.Dispose();
+            return null;
         }
+    }
 
-        await WriteStatusAsync(output, "200 Connection Established");
-
+    private async Task PumpTunnelAsync(
+        ConnectionContext connection,
+        TcpClient upstream,
+        TlsHandshakeObserver clientHello,
+        string? clientIp,
+        ResolvedDevice device,
+        string host,
+        int port,
+        long started)
+    {
         await using var network = upstream.GetStream();
         await using var clientStream = new DuplexPipeStream(connection.Transport);
         using var done = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
-        var clientHello = new TlsHandshakeObserver(fromServer: false);
         var serverHello = new TlsHandshakeObserver(fromServer: true);
         var sent = PumpAsync(clientStream, network, done, clientHello);
         var received = PumpAsync(network, clientStream, done, serverHello);
         await Task.WhenAll(sent, received);
 
         var tls = await RecordTlsAsync(host, port, clientHello, serverHello);
-        Log(clientIp, host, port, StatusCodes.Status200OK, await sent, await received, started, tls);
+        Log(clientIp, device, host, port, StatusCodes.Status200OK, await sent, await received, started, tls);
+    }
+
+    /// <summary>
+    /// Upstream first: checks the real server's certificate over the already-open connection. Only if it is
+    /// valid does HLCacher answer the client's ClientHello with its own certificate and hand the decrypted stream
+    /// to the HTTP pipeline. Returns false (nothing sent to the client yet) when the connection should be
+    /// tunnelled instead, so a bad upstream certificate is never hidden behind HLCacher's valid one.
+    /// </summary>
+    private async Task<bool> TryInterceptAsync(
+        ConnectionContext connection,
+        ConnectionDelegate next,
+        TcpClient upstream,
+        string host,
+        int port,
+        string serverName,
+        ResolvedDevice device,
+        string? clientIp,
+        long started)
+    {
+        TlsSessionInfo session;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed))
+        await using (var check = new SslStream(upstream.GetStream(), leaveInnerStreamOpen: false))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            CertificateDetails? certificate;
+            try
+            {
+                (session, certificate) = await CertificateProbe.HandshakeAsync(
+                    check, serverName, [SslApplicationProtocol.Http11], timeout.Token);
+            }
+            catch (OperationCanceledException) when (!connection.ConnectionClosed.IsCancellationRequested)
+            {
+                (session, certificate) = (new TlsSessionInfo(serverName, null, null, null, null, CertificateProbe.HandshakeFailed, null), null);
+            }
+
+            await RecordSafelyAsync(TlsStore.HostKey(host, port), session, certificate, TlsSources.Intercept);
+        }
+
+        if (session.Validation != CertificateValidation.Ok)
+        {
+            _logger.LogInformation(
+                "Not intercepting {Host}:{Port}: upstream certificate check gave {Validation}; tunnelling instead",
+                host, port, session.Validation);
+            return false;
+        }
+
+        var ca = _services.GetRequiredService<CertificateAuthority>();
+        var original = connection.Transport;
+        await using var ssl = new SslStream(new DuplexPipeStream(original), leaveInnerStreamOpen: true);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            await ssl.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions
+                {
+                    ServerCertificateContext = ca.GetLeaf(serverName),
+                    ApplicationProtocols = [SslApplicationProtocol.Http11],
+                },
+                timeout.Token);
+        }
+        catch (Exception ex) when (ex is AuthenticationException or IOException or OperationCanceledException)
+        {
+            // Most often the client doesn't trust the HLCacher CA, or pins the real certificate.
+            _logger.LogInformation("Client {Device} rejected the intercepted handshake for {Host}: {Message}", device.Id, host, ex.Message);
+            Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started,
+                session with { Validation = ClientRejected }, CacheResults.Intercept);
+            return true;
+        }
+
+        connection.Features.Set(new InterceptedTls(host, port, device, session));
+        connection.Transport = new DuplexPipe(PipeReader.Create(ssl), PipeWriter.Create(ssl));
+        try
+        {
+            await next(connection);
+        }
+        finally
+        {
+            connection.Transport = original;
+        }
+
+        return true;
+    }
+
+    private async Task RecordSafelyAsync(string hostKey, TlsSessionInfo session, CertificateDetails? certificate, string source)
+    {
+        try
+        {
+            await _tlsStore.RecordAsync(hostKey, session, certificate, source);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Couldn't record TLS details for {Host}", hostKey);
+        }
     }
 
     /// <summary>
@@ -296,24 +463,35 @@ public sealed class ConnectTunnel
         return total;
     }
 
-    private void Log(string? clientIp, string host, int port, int status, long sent, long received, long started, TlsSessionInfo? tls = null)
+    private void Log(
+        string? clientIp,
+        ResolvedDevice device,
+        string host,
+        int port,
+        int status,
+        long sent,
+        long received,
+        long started,
+        TlsSessionInfo? tls = null,
+        string result = CacheResults.Tunnel)
     {
         var target = port == 443 ? host : $"{host}:{port}";
         _requestLog.Log(new RequestLogEntry(
             _time.GetUtcNow(),
-            Sources.Tunnel,
+            result == CacheResults.Intercept ? Sources.Intercept : Sources.Tunnel,
             clientIp,
             "CONNECT",
             host,
             $"https://{target}/",
             status,
-            CacheResults.Tunnel,
+            result,
             CategoryFor(host),
             0,
             sent + received,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             null,
-            tls));
+            tls,
+            device.Id));
     }
 
     private static TrafficCategory CategoryFor(string host) => host switch

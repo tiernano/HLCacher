@@ -110,7 +110,7 @@ public sealed class AnalyticsQueries
         GroupByAsync("host", hours, limit, ct);
 
     public Task<IReadOnlyList<GroupStat>> GetByClientAsync(int hours, int limit, CancellationToken ct) =>
-        GroupByAsync("COALESCE(client_ip, 'unknown')", hours, limit, ct);
+        GroupByAsync("COALESCE(device, client_ip, 'unknown')", hours, limit, ct);
 
     public async Task<IReadOnlyList<RequestLogEntry>> GetRecentAsync(int limit, CancellationToken ct)
     {
@@ -145,7 +145,7 @@ public sealed class AnalyticsQueries
     private const string RequestColumns = """
         id, ts, source, client_ip, method, host, url, status, cache_result, category,
         bytes_cache, bytes_upstream, duration_ms, content_type,
-        tls_sni, tls_version, tls_cipher, tls_alpn, tls_cert, tls_validation, tls_handshake_ms
+        tls_sni, tls_version, tls_cipher, tls_alpn, tls_cert, tls_validation, tls_handshake_ms, device
         """;
 
     private static RequestLogEntry ReadRequest(SqliteDataReader reader)
@@ -178,6 +178,7 @@ public sealed class AnalyticsQueries
             reader.GetInt64(12),
             reader.GetNullableString(13),
             tls,
+            reader.GetNullableString(21),
             reader.GetInt64(0));
     }
 

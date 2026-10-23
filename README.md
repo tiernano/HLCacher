@@ -153,6 +153,35 @@ makes one background handshake of its own a day to fetch it
 "Recent requests" for a connection's details, or open **Certificates** for
 every host's issuer, expiry and validation result.
 
+### Decrypting and caching HTTPS (opt-in)
+
+Set `HLCacher__Tls__Enabled=true` and HLCacher creates its own CA in
+`/data/ca`. Then, on the **Devices & TLS** page:
+
+1. Install the CA (`http://hlcacher:8080/ca.crt`) on each client you want
+   decrypted. The page has the commands for each OS.
+2. Pick a mode per device: **Off** (tunnel everything, the default),
+   **Allowlist** (decrypt only the hosts on the interception allowlist,
+   e.g. package mirrors) or **All** (decrypt everything except the
+   passthrough list).
+
+Decrypted responses go through the same cache as plain HTTP. HLCacher checks
+the real server's certificate before decrypting. If that check fails, the
+connection is tunnelled, so the client still sees the real certificate.
+
+Docker's port publishing makes every client look like one IP (always on
+Docker Desktop and OrbStack). To tell devices apart, use either of these:
+
+- **A name in the proxy URL**: `http_proxy=http://buildbox@hlcacher:3128`.
+  apt, curl, Docker and most tools send it. The device shows up as
+  `user:buildbox`.
+- **Profile ports**: extra proxy ports with a fixed mode, e.g.
+  `HLCacher__Tls__ProfilePorts__3129=All` (publish 3129 too). For system
+  proxy settings, `/proxy.pac?mode=all` hands out that port.
+
+With host networking or macvlan HLCacher sees real addresses, and you can
+also set modes per IP or per network.
+
 ## Develop
 
 ```sh
