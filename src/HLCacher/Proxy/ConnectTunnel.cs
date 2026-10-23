@@ -13,6 +13,8 @@ using HLCacher.Configuration;
 using HLCacher.Devices;
 using HLCacher.Tls;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.Extensions.Options;
 
 namespace HLCacher.Proxy;
@@ -48,6 +50,7 @@ public sealed class ConnectTunnel
     private readonly DeviceStore _devices;
     private readonly TlsInterceptor _interceptor;
     private readonly PinningDetector _pinning;
+    private readonly Http2Pipeline _http2;
     private readonly IServiceProvider _services;
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
@@ -60,6 +63,7 @@ public sealed class ConnectTunnel
         DeviceStore devices,
         TlsInterceptor interceptor,
         PinningDetector pinning,
+        Http2Pipeline http2,
         IServiceProvider services,
         IOptions<HLCacherOptions> options,
         TimeProvider time,
@@ -71,6 +75,7 @@ public sealed class ConnectTunnel
         _devices = devices;
         _interceptor = interceptor;
         _pinning = pinning;
+        _http2 = http2;
         _services = services;
         _options = options.Value;
         _time = time;
@@ -229,7 +234,9 @@ public sealed class ConnectTunnel
                 if (reason is null)
                 {
                     var serverName = clientHello.ClientHello?.ServerName ?? host;
-                    var intercepted = await TryInterceptAsync(connection, next, upstream, host, port, serverName, device, clientIp, started);
+                    var intercepted = await TryInterceptAsync(
+                        connection, next, upstream, host, port, serverName, _interceptor.ClientProtocols(clientHello.ClientHello),
+                        device, clientIp, started);
                     if (intercepted)
                     {
                         return;
@@ -305,6 +312,7 @@ public sealed class ConnectTunnel
         string host,
         int port,
         string serverName,
+        List<SslApplicationProtocol> clientProtocols,
         ResolvedDevice device,
         string? clientIp,
         long started)
@@ -347,7 +355,7 @@ public sealed class ConnectTunnel
                 new SslServerAuthenticationOptions
                 {
                     ServerCertificateContext = ca.GetLeaf(serverName),
-                    ApplicationProtocols = [SslApplicationProtocol.Http11],
+                    ApplicationProtocols = clientProtocols,
                 },
                 timeout.Token);
         }
@@ -375,14 +383,31 @@ public sealed class ConnectTunnel
         var handshakeDone = Stopwatch.GetTimestamp();
         var intercepted = new InterceptedTls(host, port, device, session);
         connection.Features.Set(intercepted);
-        connection.Transport = new DuplexPipe(PipeReader.Create(ssl), PipeWriter.Create(ssl));
+        var tlsFeature = new InterceptedTlsFeature(ssl.NegotiatedApplicationProtocol);
+        connection.Features.Set<ITlsConnectionFeature>(tlsFeature);
+        connection.Features.Set<ITlsApplicationProtocolFeature>(tlsFeature);
+
+        // Kestrel writes into a pipe that is copied to the SslStream, so a write still in flight when the HTTP
+        // pipeline returns (HTTP/2 sends GOAWAY as it shuts down) finishes before the SslStream is disposed.
+        var output = new Pipe();
+        using var stopCopy = new CancellationTokenSource();
+        var copy = CopyToSslAsync(output.Reader, ssl, stopCopy.Token);
+        connection.Transport = new DuplexPipe(PipeReader.Create(ssl), output.Writer);
+        TimeSpan open;
         try
         {
-            await next(connection);
+            var pipeline = ssl.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2 && _http2.Next is { } h2 ? h2 : next;
+            await pipeline(connection);
         }
         finally
         {
+            open = Stopwatch.GetElapsedTime(handshakeDone);
             connection.Transport = original;
+
+            // Kestrel doesn't complete the output when it is done with a connection, so give a last write a moment
+            // to go out. Anything later is dropped by the completed pipe, not thrown.
+            stopCopy.CancelAfter(TimeSpan.FromMilliseconds(250));
+            await copy;
         }
 
         // Clients that check pins after the handshake (OkHttp, .NET, many mobile apps) finish it and then hang up
@@ -391,7 +416,7 @@ public sealed class ConnectTunnel
         {
             await _pinning.ReportAsync(device, host, HandshakeOutcome.Success);
         }
-        else if (Stopwatch.GetElapsedTime(handshakeDone) < TimeSpan.FromSeconds(_options.Tls.Detection.SilentCloseSeconds))
+        else if (open < TimeSpan.FromSeconds(_options.Tls.Detection.SilentCloseSeconds))
         {
             Log(clientIp, device, host, port, StatusCodes.Status502BadGateway, 0, 0, started,
                 session with { Validation = ClientClosed }, CacheResults.Intercept);
@@ -399,6 +424,21 @@ public sealed class ConnectTunnel
         }
 
         return true;
+    }
+
+    private static async Task CopyToSslAsync(PipeReader from, SslStream to, CancellationToken ct)
+    {
+        try
+        {
+            await from.CopyToAsync(to, ct);
+        }
+        catch (Exception ex) when (IsDisconnect(ex))
+        {
+        }
+        finally
+        {
+            await from.CompleteAsync();
+        }
     }
 
     private async Task RecordSafelyAsync(string hostKey, TlsSessionInfo session, CertificateDetails? certificate, string source)

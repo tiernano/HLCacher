@@ -165,7 +165,9 @@ Set `HLCacher__Tls__Enabled=true` and HLCacher creates its own CA in
    e.g. package mirrors) or **All** (decrypt everything except the
    passthrough list).
 
-Decrypted responses go through the same cache as plain HTTP. HLCacher checks
+Decrypted responses go through the same cache as plain HTTP. Clients that
+offer HTTP/2 (browsers, curl) get it on decrypted connections; turn that off
+with `HLCacher__Tls__Http2=false`. HLCacher checks
 the real server's certificate before decrypting. If that check fails, the
 connection is tunnelled, so the client still sees the real certificate.
 
