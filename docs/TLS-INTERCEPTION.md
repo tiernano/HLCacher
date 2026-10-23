@@ -240,7 +240,9 @@ through the whole internet. So, per device:
   no successful intercepted request ever, it is marked **CA not trusted**.
 - From then on all of its connections tunnel, and its failures are not used
   to learn hosts. Host entries it already caused in that window are rolled
-  back.
+  back: ones learned from it alone are deleted, it leaves the device lists of
+  the others, and entries you had turned off that it turned back on go off
+  again.
 - The Devices list shows the mark with a "Retry" button that clears it
   (after you install the CA). The mark also lapses after
   `Tls:Detection:UntrustedRetryMinutes` (60): an untrusted device is never

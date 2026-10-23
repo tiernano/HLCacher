@@ -408,12 +408,15 @@ public sealed class DeviceStore
         await using (var connection = _db.Open())
         {
             // The device list is merged in the statement itself, so two devices learning a host at once both stay in it.
+            // Re-enabling an entry someone turned off records who did it, so RollBackLearnedAsync can turn it off again.
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO tls_passthrough (pattern, source, reason, devices, created_at, last_seen, expires_at)
                 VALUES ($pattern, 'learned', $reason, json_array($device), $now, $now, $expires)
                 ON CONFLICT (pattern) DO UPDATE SET
                     enabled = 1,
+                    reenabled_by = CASE WHEN enabled = 0 THEN $device ELSE reenabled_by END,
+                    reenabled_at = CASE WHEN enabled = 0 THEN $now ELSE reenabled_at END,
                     devices = CASE
                         WHEN EXISTS (SELECT 1 FROM json_each(coalesce(devices, '[]')) WHERE value = $device) THEN devices
                         ELSE json_insert(coalesce(devices, '[]'), '$[#]', $device) END,
@@ -433,22 +436,50 @@ public sealed class DeviceStore
     }
 
     /// <summary>
-    /// Removes the entries learned since a time from this device alone: used when the device turns out not to
-    /// trust the CA at all, so its failures said nothing about pinning.
+    /// Undoes what a device taught since a time: removes the entries learned from it alone, takes it off the others'
+    /// device lists, and turns back off entries it re-enabled. Used when the device turns out not to trust the CA at
+    /// all, so its failures said nothing about pinning.
     /// </summary>
     public async Task<int> RollBackLearnedAsync(string deviceId, DateTimeOffset since, CancellationToken ct = default)
     {
         int removed;
         await using (var connection = _db.Open())
-        await using (var command = connection.CreateCommand())
+        await using (var transaction = connection.BeginTransaction())
         {
-            command.CommandText = """
-                DELETE FROM tls_passthrough
-                WHERE source = 'learned' AND devices = $devices AND created_at >= $since
-                """;
-            command.With("$devices", System.Text.Json.JsonSerializer.Serialize(new[] { deviceId }))
-                .With("$since", Database.ToUnixMs(since));
-            removed = await command.ExecuteNonQueryAsync(ct);
+            // Entries someone had turned off that this device turned back on go off again.
+            await using (var reenabled = connection.CreateCommand())
+            {
+                reenabled.CommandText = """
+                    UPDATE tls_passthrough SET enabled = 0, reenabled_by = NULL, reenabled_at = NULL
+                    WHERE reenabled_by = $device AND reenabled_at >= $since
+                    """;
+                reenabled.With("$device", deviceId).With("$since", Database.ToUnixMs(since));
+                await reenabled.ExecuteNonQueryAsync(ct);
+            }
+
+            // It also leaves the device lists of entries learned in the window (from it alone: deleted below).
+            await using (var unlist = connection.CreateCommand())
+            {
+                unlist.CommandText = """
+                    UPDATE tls_passthrough
+                    SET devices = (SELECT json_group_array(value) FROM json_each(devices) WHERE value <> $device)
+                    WHERE last_seen >= $since AND EXISTS (SELECT 1 FROM json_each(coalesce(devices, '[]')) WHERE value = $device)
+                    """;
+                unlist.With("$device", deviceId).With("$since", Database.ToUnixMs(since));
+                await unlist.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var delete = connection.CreateCommand())
+            {
+                delete.CommandText = """
+                    DELETE FROM tls_passthrough
+                    WHERE source = 'learned' AND devices = '[]' AND created_at >= $since
+                    """;
+                delete.With("$since", Database.ToUnixMs(since));
+                removed = await delete.ExecuteNonQueryAsync(ct);
+            }
+
+            await transaction.CommitAsync(ct);
         }
 
         Reload();
