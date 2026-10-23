@@ -66,7 +66,7 @@ public sealed class CachingFetcher
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
         {
-            _logger.LogInformation("Upstream request to {Url} failed: {Message}", request.Url, ex.Message);
+            _logger.LogDebug("Upstream request to {Url} failed: {Message}", request.Url, ex.Message);
             if (!context.Response.HasStarted)
             {
                 context.Response.Clear();

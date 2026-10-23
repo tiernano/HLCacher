@@ -121,6 +121,13 @@ public sealed class ConnectTunnel
             return;
         }
 
+        if (!_options.AllowLoopbackTargets && ProxyTargets.IsLoopback(host))
+        {
+            await WriteStatusAsync(output, "502 Bad Gateway");
+            Log(clientIp, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
+            return;
+        }
+
         if (!_options.AllowConnect || !_options.EffectiveConnectPorts.Contains(port))
         {
             await WriteStatusAsync(output, "403 Forbidden");
@@ -136,7 +143,7 @@ public sealed class ConnectTunnel
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException)
         {
-            _logger.LogInformation("CONNECT to {Host}:{Port} failed: {Message}", host, port, ex.Message);
+            _logger.LogDebug("CONNECT to {Host}:{Port} failed: {Message}", host, port, ex.Message);
             await WriteStatusAsync(output, "502 Bad Gateway");
             Log(clientIp, host, port, StatusCodes.Status502BadGateway, 0, 0, started);
             return;

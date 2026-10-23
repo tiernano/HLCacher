@@ -1,6 +1,8 @@
-using HLCacher.Caching;
 using HLCacher.Analytics;
+using HLCacher.Caching;
+using HLCacher.Configuration;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace HLCacher.Proxy;
@@ -15,11 +17,23 @@ public sealed class ForwardProxyMiddleware
 
     private readonly CachingFetcher _fetcher;
     private readonly IHttpClientFactory _clients;
+    private readonly RequestLogger _requestLog;
+    private readonly HLCacherOptions _options;
+    private readonly TimeProvider _time;
 
-    public ForwardProxyMiddleware(RequestDelegate _, CachingFetcher fetcher, IHttpClientFactory clients)
+    public ForwardProxyMiddleware(
+        RequestDelegate _,
+        CachingFetcher fetcher,
+        IHttpClientFactory clients,
+        RequestLogger requestLog,
+        IOptions<HLCacherOptions> options,
+        TimeProvider time)
     {
         _fetcher = fetcher;
         _clients = clients;
+        _requestLog = requestLog;
+        _options = options.Value;
+        _time = time;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -31,6 +45,16 @@ public sealed class ForwardProxyMiddleware
             await context.Response.WriteAsync(
                 "This is the HLCacher proxy port. Configure it as an HTTP proxy (http_proxy=http://<host>:<port>); " +
                 "the dashboard is on the web port.\n");
+            return;
+        }
+
+        if (!_options.AllowLoopbackTargets && ProxyTargets.IsLoopback(target.Host))
+        {
+            context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            await context.Response.WriteAsync(ProxyTargets.LoopbackMessage);
+            _requestLog.Log(new RequestLogEntry(
+                _time.GetUtcNow(), Sources.Proxy, CachingFetcher.ClientIp(context), context.Request.Method, target.Host,
+                target.ToString(), StatusCodes.Status502BadGateway, CacheResults.Error, TrafficCategory.Generic, 0, 0, 0, null));
             return;
         }
 
