@@ -3,6 +3,7 @@ using HLCacher.Caching;
 using HLCacher.Configuration;
 using HLCacher.Devices;
 using HLCacher.Tls;
+using HLCacher.Upstreams;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
@@ -105,13 +106,14 @@ public sealed class ForwardProxyMiddleware
         }
 
         var rule = RuleFor(target, context.Request.Headers);
+        var (upstream, sharedKey) = AptMirrors.Map(target, rule, _options.Apt);
         var client = _clients.CreateClient(HttpClientName);
         var request = new UpstreamRequest(
-            CacheKeyFor(target),
-            target,
+            sharedKey ?? CacheKeyFor(upstream),
+            upstream,
             rule,
             source,
-            (method, forCacheFill) => CreateRequest(context, target, method, forCacheFill),
+            (method, forCacheFill) => CreateRequest(context, upstream, method, forCacheFill),
             (message, ct) => client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct));
 
         await _fetcher.ServeAsync(context, request);
