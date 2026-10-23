@@ -183,9 +183,26 @@ tr.clickable:hover td { background: var(--grid); }
 .badge.tls-bad { border-color: var(--series-miss); color: var(--series-miss); }
 .warn { color: var(--series-miss); }
 a.more { color: var(--accent); text-decoration: none; font-size: 13px; }
+.card a:not(.more) { color: var(--accent); }
 h3 { margin: 16px 0 8px; font-size: 13px; color: var(--text-secondary); font-weight: 600; }
 dd.wrap { word-break: break-word; }
 ol.chain { margin: 0; padding-left: 18px; }
+
+select, input.inline {
+  border: 1px solid var(--border);
+  background: var(--surface-0);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  max-width: 100%;
+}
+input.inline { width: 100%; min-width: 120px; border-color: transparent; background: transparent; }
+input.inline:hover, input.inline:focus { border-color: var(--border); background: var(--surface-0); }
+.add-form select { flex: 0 0 auto; }
+details.install { margin: 12px 0; }
+details.install summary { cursor: pointer; color: var(--accent); margin-bottom: 8px; }
+.card.notice { border-color: var(--series-miss); }
 
 dialog {
   width: min(720px, calc(100vw - 32px));

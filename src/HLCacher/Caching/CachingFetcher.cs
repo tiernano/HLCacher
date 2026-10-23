@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Net;
 using HLCacher.Analytics;
 using HLCacher.Configuration;
+using HLCacher.Proxy;
+using HLCacher.Tls;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
@@ -389,7 +391,9 @@ public sealed class CachingFetcher
             fromCache,
             fromUpstream,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            contentType));
+            contentType,
+            context.Features.Get<InterceptedTls>()?.Upstream,
+            context.Items[ForwardProxyMiddleware.DeviceItem] as string));
     }
 
     public static string? ClientIp(HttpContext context)

@@ -1,3 +1,5 @@
+using HLCacher.Devices;
+
 namespace HLCacher.Configuration;
 
 public sealed class HLCacherOptions
@@ -86,6 +88,24 @@ public sealed class PacOptions
 
 public sealed class TlsOptions
 {
+    /// <summary>
+    /// Turns on TLS interception: creates the HLCacher CA (in DataPath/ca) and decrypts HTTPS for devices whose
+    /// mode is Allowlist or All. Off: every CONNECT is a plain tunnel, whatever the modes say.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Mode for devices with no mode of their own, until it is changed in the dashboard.</summary>
+    public TlsMode DefaultMode { get; set; } = TlsMode.Off;
+
+    /// <summary>
+    /// Extra proxy ports, each with a fixed TLS mode, e.g. { "3129": "All", "3130": "Off" }. Lets a device pick its
+    /// mode by port when HLCacher can't tell devices apart (Docker NAT).
+    /// </summary>
+    public Dictionary<int, TlsMode> ProfilePorts { get; set; } = [];
+
+    /// <summary>Leaf certificates kept in memory.</summary>
+    public int LeafCacheSize { get; set; } = 1000;
+
     /// <summary>
     /// Fetch the certificate of tunnelled hosts with a background TLS handshake when the tunnel couldn't see it
     /// (TLS 1.3 encrypts it).

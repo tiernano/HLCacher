@@ -15,6 +15,9 @@ public static class CacheResults
     public const string Stale = "STALE";
     public const string Bypass = "BYPASS";
     public const string Tunnel = "TUNNEL";
+
+    /// <summary>A CONNECT that HLCacher decrypted; the requests inside are logged on their own.</summary>
+    public const string Intercept = "INTERCEPT";
     public const string Error = "ERROR";
 }
 
@@ -22,6 +25,7 @@ public static class Sources
 {
     public const string Proxy = "proxy";
     public const string Tunnel = "tunnel";
+    public const string Intercept = "intercept";
     public const string Registry = "registry";
     public const string GitHub = "github";
 }
@@ -41,6 +45,7 @@ public sealed record RequestLogEntry(
     long DurationMs,
     string? ContentType,
     TlsSessionInfo? Tls = null,
+    string? Device = null,
     long Id = 0);
 
 /// <summary>
@@ -119,10 +124,10 @@ public sealed class RequestLogger : BackgroundService
                 INSERT INTO requests (ts, source, client_ip, method, host, url, status, cache_result, category,
                                       bytes_cache, bytes_upstream, duration_ms, content_type,
                                       tls_sni, tls_version, tls_cipher, tls_alpn, tls_cert, tls_validation,
-                                      tls_handshake_ms)
+                                      tls_handshake_ms, device)
                 VALUES ($ts, $source, $ip, $method, $host, $url, $status, $result, $category,
                         $bcache, $bup, $duration, $ct,
-                        $sni, $tlsver, $cipher, $alpn, $cert, $validation, $handshake)
+                        $sni, $tlsver, $cipher, $alpn, $cert, $validation, $handshake, $device)
                 """;
             foreach (var e in batch)
             {
@@ -146,7 +151,8 @@ public sealed class RequestLogger : BackgroundService
                     .With("$alpn", e.Tls?.Alpn)
                     .With("$cert", e.Tls?.CertificateFingerprint)
                     .With("$validation", e.Tls?.Validation)
-                    .With("$handshake", e.Tls?.HandshakeMs);
+                    .With("$handshake", e.Tls?.HandshakeMs)
+                    .With("$device", e.Device);
                 await command.ExecuteNonQueryAsync();
             }
 

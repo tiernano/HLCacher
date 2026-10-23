@@ -71,6 +71,44 @@ public sealed class Database
             first_seen  INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS devices (
+            id         TEXT PRIMARY KEY,
+            name       TEXT,
+            tls_mode   TEXT,
+            ca_state   TEXT NOT NULL DEFAULT 'unknown',
+            last_ip    TEXT,
+            first_seen INTEGER NOT NULL,
+            last_seen  INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS device_rules (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            network  TEXT NOT NULL UNIQUE,
+            name     TEXT,
+            tls_mode TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tls_intercept_hosts (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern    TEXT NOT NULL UNIQUE,
+            note       TEXT,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tls_passthrough (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern    TEXT NOT NULL UNIQUE,
+            source     TEXT NOT NULL,
+            category   TEXT,
+            reason     TEXT,
+            devices    TEXT,
+            hits       INTEGER NOT NULL DEFAULT 0,
+            enabled    INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            last_seen  INTEGER NOT NULL,
+            expires_at INTEGER
+        );
+
         CREATE TABLE IF NOT EXISTS tls_hosts (
             host        TEXT PRIMARY KEY,
             fingerprint TEXT,
@@ -93,6 +131,7 @@ public sealed class Database
         ("requests", "tls_cert", "TEXT"),
         ("requests", "tls_validation", "TEXT"),
         ("requests", "tls_handshake_ms", "INTEGER"),
+        ("requests", "device", "TEXT"),
     ];
 
     private readonly string _connectionString;

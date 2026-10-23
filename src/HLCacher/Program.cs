@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using HLCacher.Analytics;
 using HLCacher.Caching;
 using HLCacher.Configuration;
+using HLCacher.Devices;
 using HLCacher.Pac;
 using HLCacher.Proxy;
 using HLCacher.Storage;
@@ -15,21 +16,26 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<HLCacherOptions>(builder.Configuration.GetSection(HLCacherOptions.SectionName));
 var options = builder.Configuration.GetSection(HLCacherOptions.SectionName).Get<HLCacherOptions>() ?? new HLCacherOptions();
+var proxyPorts = options.Tls.ProfilePorts.Keys.Prepend(options.ProxyPort).Distinct().ToHashSet();
 
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     // Proxied uploads can be any size.
     kestrel.Limits.MaxRequestBodySize = null;
 
-    kestrel.ListenAnyIP(options.ProxyPort, listen =>
+    // The proxy port, plus one listener per TLS profile port (same proxy, fixed TLS mode).
+    foreach (var port in proxyPorts)
     {
-        listen.Protocols = HttpProtocols.Http1;
-        listen.Use(next =>
+        kestrel.ListenAnyIP(port, listen =>
         {
-            var tunnel = listen.ApplicationServices.GetRequiredService<ConnectTunnel>();
-            return connection => tunnel.HandleAsync(connection, next);
+            listen.Protocols = HttpProtocols.Http1;
+            listen.Use(next =>
+            {
+                var tunnel = listen.ApplicationServices.GetRequiredService<ConnectTunnel>();
+                return connection => tunnel.HandleAsync(connection, next);
+            });
         });
-    });
+    }
 
     kestrel.ListenAnyIP(options.WebPort);
 });
@@ -51,6 +57,9 @@ builder.Services.AddSingleton<ConnectTunnel>();
 builder.Services.AddSingleton<RegistryClient>();
 builder.Services.AddSingleton<BypassStore>();
 builder.Services.AddSingleton<TlsStore>();
+builder.Services.AddSingleton<DeviceStore>();
+builder.Services.AddSingleton<TlsInterceptor>();
+builder.Services.AddSingleton<CertificateAuthority>();
 builder.Services.AddSingleton<CertificateProbe>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateProbe>());
 
@@ -67,7 +76,7 @@ var app = builder.Build();
 
 // Everything arriving on the proxy port is proxy traffic; nothing else in the pipeline sees it.
 app.MapWhen(
-    context => context.Connection.LocalPort == options.ProxyPort,
+    context => proxyPorts.Contains(context.Connection.LocalPort),
     proxy => proxy.UseMiddleware<ForwardProxyMiddleware>());
 
 app.UseDefaultFiles();
@@ -84,10 +93,17 @@ app.MapRegistryMirror();
 app.MapGitHubMirror();
 app.MapPac();
 app.MapTlsApi();
+app.MapDeviceApi();
+
+if (options.Tls.Enabled)
+{
+    // Create (or load) the CA at startup so its location is in the log before any client needs it.
+    _ = app.Services.GetRequiredService<CertificateAuthority>().Certificate;
+}
 
 app.Logger.LogInformation(
-    "HLCacher proxy on :{ProxyPort}, web on :{WebPort}, data in {DataPath}",
-    options.ProxyPort,
+    "HLCacher proxy on :{ProxyPorts}, web on :{WebPort}, data in {DataPath}",
+    string.Join(", :", proxyPorts),
     options.WebPort,
     Path.GetFullPath(options.DataPath));
 

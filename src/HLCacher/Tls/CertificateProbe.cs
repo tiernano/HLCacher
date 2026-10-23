@@ -15,6 +15,8 @@ namespace HLCacher.Tls;
 /// </summary>
 public sealed class CertificateProbe : BackgroundService
 {
+    public const string HandshakeFailed = "handshake_failed";
+
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     private readonly Channel<(string Host, int Port, string ServerName)> _queue =
@@ -107,11 +109,21 @@ public sealed class CertificateProbe : BackgroundService
 
         using var tcp = new TcpClient { NoDelay = true };
         await tcp.ConnectAsync(host, port, timeout.Token);
+        await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+        return await HandshakeAsync(ssl, serverName, [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11], timeout.Token);
+    }
 
+    /// <summary>
+    /// Does the client side of a TLS handshake on ssl and describes it. The certificate is accepted whatever it
+    /// is (the caller decides what to do with the validation result), so nothing should be sent on ssl unless
+    /// the result says "ok".
+    /// </summary>
+    public static async Task<(TlsSessionInfo Session, CertificateDetails? Certificate)> HandshakeAsync(
+        SslStream ssl, string serverName, List<SslApplicationProtocol> alpn, CancellationToken ct)
+    {
         X509Certificate2? leaf = null;
         List<X509Certificate2> chain = [];
         var validation = CertificateValidation.NoCertificate;
-        await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
         var started = Stopwatch.GetTimestamp();
         try
         {
@@ -119,7 +131,7 @@ public sealed class CertificateProbe : BackgroundService
                 new SslClientAuthenticationOptions
                 {
                     TargetHost = serverName,
-                    ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
+                    ApplicationProtocols = alpn,
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                     RemoteCertificateValidationCallback = (_, certificate, x509Chain, errors) =>
                     {
@@ -130,16 +142,14 @@ public sealed class CertificateProbe : BackgroundService
                         }
 
                         validation = CertificateValidation.Describe(errors, x509Chain);
-
-                        // Accept whatever we get: we only look, and close before sending anything.
                         return true;
                     },
                 },
-                timeout.Token);
+                ct);
         }
         catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException)
         {
-            return (new TlsSessionInfo(serverName, null, null, null, null, "handshake_failed", null), null);
+            return (new TlsSessionInfo(serverName, null, null, null, null, HandshakeFailed, null), null);
         }
 
         var handshakeMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLCacher · Devices &amp; TLS</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>HLCacher</h1>
+      <nav><a href="/">Dashboard</a><a href="/devices.html" aria-current="page">Devices &amp; TLS</a><a href="/certificates.html">Certificates</a><a href="/bypass.html">Proxy bypass</a></nav>
+    </div>
+  </header>
+
+  <main class="narrow">
+    <p class="error" id="error" hidden></p>
+
+    <section class="card">
+      <h2>TLS interception</h2>
+      <div id="tls-off" hidden>
+        <p class="help">Interception is off, so every HTTPS connection is tunnelled untouched. To turn it on, set <code>HLCacher__Tls__Enabled=true</code> and restart. HLCacher then creates its CA, and you choose per device below which HTTPS gets decrypted and cached.</p>
+      </div>
+      <div id="tls-on" hidden>
+        <dl class="kv">
+          <dt>Default mode</dt>
+          <dd>
+            <select id="default-mode" aria-label="Default mode">
+              <option value="Off">Off: tunnel everything</option>
+              <option value="Allowlist">Allowlist: decrypt listed hosts</option>
+              <option value="All">All: decrypt everything except passthrough</option>
+            </select>
+            <div class="muted">Applies to devices without a mode of their own.</div>
+          </dd>
+          <dt>CA certificate</dt>
+          <dd><a id="ca-link" href="/ca.crt" download="hlcacher-ca.crt">Download hlcacher-ca.crt</a>
+            <div class="muted"><span id="ca-subject"></span> · expires <span id="ca-expiry"></span></div>
+            <div class="muted">SHA-256 <code class="wrap" id="ca-fp"></code></div></dd>
+          <dt>Profile ports</dt><dd id="profile-ports" class="muted">none</dd>
+        </dl>
+        <details class="install">
+          <summary>Install the CA on a client</summary>
+          <dl class="kv">
+            <dt>Debian / Ubuntu</dt><dd><code class="wrap">curl -o /usr/local/share/ca-certificates/hlcacher.crt <span class="ca-url"></span> &amp;&amp; update-ca-certificates</code></dd>
+            <dt>RHEL / Fedora</dt><dd><code class="wrap">curl -o /etc/pki/ca-trust/source/anchors/hlcacher.crt <span class="ca-url"></span> &amp;&amp; update-ca-trust</code></dd>
+            <dt>Alpine</dt><dd><code class="wrap">apk add ca-certificates &amp;&amp; curl -o /usr/local/share/ca-certificates/hlcacher.crt <span class="ca-url"></span> &amp;&amp; update-ca-certificates</code></dd>
+            <dt>macOS</dt><dd><code class="wrap">sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain hlcacher-ca.crt</code></dd>
+            <dt>Windows</dt><dd><code class="wrap">certutil -addstore -f Root hlcacher-ca.crt</code></dd>
+            <dt>Docker daemon</dt><dd>Uses the host's store: install it there and restart Docker.</dd>
+            <dt>Firefox</dt><dd>Set <code>security.enterprise_roots.enabled</code> to true, or import it under Settings → Certificates.</dd>
+          </dl>
+        </details>
+        <p class="help">Anyone holding the CA key could impersonate any site to clients that trust it. The key stays in the data volume (<code>ca/ca.key</code>) and is never served.</p>
+      </div>
+    </section>
+
+    <section class="card notice" id="nat-warning" hidden>
+      <h2>All traffic looks like one device</h2>
+      <p class="help">Every recent connection came from one address, which is usually Docker's gateway rather than a real client (Docker Desktop and OrbStack on a Mac always do this). To tell devices apart, either put a name in the proxy URL, <code>http://<i>name</i>@hlcacher:<span class="proxy-port">3128</span></code>, which works for apt, curl, Docker and most tools, or use a profile port that has a fixed mode, e.g. <code>HLCacher__Tls__ProfilePorts__3129=All</code>.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Devices</h2><span class="muted">New devices appear after their first request</span></div>
+      <div class="scroll"><table id="devices"><thead><tr><th>Device</th><th>Name</th><th>Mode</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="help">A device is a proxy username (<code>user:</code>), a profile port (<code>port:</code>) or a client address (<code>ip:</code>). "Default" follows the profile port, then IP rules, then the default mode.</p>
+    </section>
+
+    <section class="card">
+      <h2>IP rules</h2>
+      <p class="help">Give every address in a network a mode, e.g. a lab VLAN. Only useful when HLCacher sees real client addresses (host networking or macvlan).</p>
+      <form id="add-rule" class="add-form" autocomplete="off">
+        <input name="network" placeholder="10.0.5.0/24" aria-label="Network" required>
+        <input name="name" placeholder="Name (optional)" aria-label="Name">
+        <select name="mode" aria-label="Mode"><option>Off</option><option>Allowlist</option><option>All</option></select>
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="scroll"><table id="rules"><thead><tr><th>Network</th><th>Name</th><th>Mode</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Interception allowlist</h2>
+      <p class="help">Hosts decrypted for devices in Allowlist mode, typically package mirrors and download hosts.</p>
+      <form id="add-allow" class="add-form" autocomplete="off">
+        <input name="pattern" placeholder="host or *.domain" aria-label="Pattern" required>
+        <input name="note" placeholder="Note (optional)" aria-label="Note">
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="presets">
+        <span class="muted">Quick add:</span>
+        <button class="chip" data-list="allowlist" data-preset='[["download.docker.com","Docker packages"],["files.pythonhosted.org","PyPI files"],["registry.npmjs.org","npm"],["objects.githubusercontent.com","GitHub release assets"]]'>Package mirrors</button>
+        <button class="chip" data-list="allowlist" data-preset='[["deb.debian.org","Debian"],["*.archive.ubuntu.com","Ubuntu"],["security.ubuntu.com","Ubuntu security"]]'>Debian / Ubuntu (HTTPS)</button>
+      </div>
+      <div class="scroll"><table id="allowlist"><thead><tr><th>Pattern</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Passthrough</h2>
+      <p class="help">Hosts that are never decrypted, whatever the device's mode: apps that pin their certificates, banking, anything private. They still go through HLCacher as a tunnel and are logged. (Hosts on the <a href="/bypass.html">proxy bypass</a> list skip HLCacher entirely.)</p>
+      <form id="add-pass" class="add-form" autocomplete="off">
+        <input name="pattern" placeholder="host or *.domain" aria-label="Pattern" required>
+        <input name="note" placeholder="Reason (optional)" aria-label="Reason">
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="scroll"><table id="passthrough"><thead><tr><th>Pattern</th><th>Reason</th><th>Source</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </main>
+
+  <script src="devices.js"></script>
+</body>
+</html>
