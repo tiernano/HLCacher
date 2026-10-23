@@ -114,7 +114,7 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = "no-cache",
 });
 
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+app.MapMonitoring();
 app.MapDashboardApi();
 app.MapSettingsApi();
 app.MapRegistryMirror();

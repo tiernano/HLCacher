@@ -86,7 +86,8 @@ dashboard routes and vice versa.
 - **Dashboard** (`/`): static HTML/JS served from `wwwroot`, no external CDN
   (works on an offline LAN). Backed by `/api/stats/*`, `/api/requests` and
   `/api/cache/*`.
-- **Health**: `/healthz`.
+- **Health**: `/healthz` (database, plus the S3 bucket when used) and
+  Prometheus `/metrics` (request counters since startup, cache gauges).
 
 ### CachingFetcher (shared by all paths)
 

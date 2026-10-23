@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using HLCacher.Caching;
 using HLCacher.Configuration;
@@ -61,6 +62,9 @@ public sealed class RequestLogger : BackgroundService
     private readonly HLCacherOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<RequestLogger> _logger;
+    private readonly ConcurrentDictionary<(string Source, string Result), long> _counts = new();
+    private long _bytesFromCache;
+    private long _bytesFromUpstream;
 
     public RequestLogger(Database db, IOptions<HLCacherOptions> options, TimeProvider time, ILogger<RequestLogger> logger)
     {
@@ -76,8 +80,18 @@ public sealed class RequestLogger : BackgroundService
         _logger.LogDebug("{Source} {Method} {Url} from {Device} -> {Status} {Result} {Bytes} bytes in {Ms} ms",
             entry.Source, entry.Method, entry.Url, entry.Device ?? entry.ClientIp, entry.Status, entry.CacheResult,
             entry.BytesFromCache + entry.BytesFromUpstream, entry.DurationMs);
+        _counts.AddOrUpdate((entry.Source, entry.CacheResult), 1, static (_, n) => n + 1);
+        Interlocked.Add(ref _bytesFromCache, entry.BytesFromCache);
+        Interlocked.Add(ref _bytesFromUpstream, entry.BytesFromUpstream);
         _channel.Writer.TryWrite(entry);
     }
+
+    /// <summary>Request counts since startup, for /metrics. Unlike the log table these are never pruned.</summary>
+    public IReadOnlyDictionary<(string Source, string Result), long> Counts => _counts;
+
+    public long BytesFromCache => Interlocked.Read(ref _bytesFromCache);
+
+    public long BytesFromUpstream => Interlocked.Read(ref _bytesFromUpstream);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
