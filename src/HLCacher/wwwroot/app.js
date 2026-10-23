@@ -212,7 +212,7 @@ async function showDetails(id) {
       html += `<h3>Certificate</h3>${tlsCertificateHtml(certificate)}`;
     } else if (host) {
       html += `<h3>Latest certificate for this host</h3>
-        <p class="help">From a ${esc(host.source)} on ${esc(new Date(host.checkedAt).toLocaleString())} · ${tlsValidationBadge(host.validation)}</p>
+        <p class="help">From a ${esc(host.source)}${new Date(host.checkedAt).getTime() > 0 ? ` on ${esc(new Date(host.checkedAt).toLocaleString())}` : ""} · ${tlsValidationBadge(host.validation)}</p>
         ${tlsCertificateHtml(host.certificate)}`;
     }
   }
@@ -227,6 +227,10 @@ $("recent").addEventListener("click", (e) => {
 $("details-close").addEventListener("click", () => $("details").close());
 $("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
 
-window.addEventListener("resize", () => refresh());
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(refresh, 250); // once the window stops changing, not per resize event
+});
 refresh();
 setInterval(refresh, REFRESH_MS);

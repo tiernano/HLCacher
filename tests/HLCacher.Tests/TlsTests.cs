@@ -143,6 +143,20 @@ public sealed class TlsTests : IDisposable
     }
 
     [Fact]
+    public async Task Probe_of_a_closed_port_is_a_handshake_failure_too()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var (session, certificate) = await CertificateProbe.ProbeAsync("127.0.0.1", port, "test.example", CancellationToken.None);
+
+        Assert.Equal("handshake_failed", session.Validation);
+        Assert.Null(certificate);
+    }
+
+    [Fact]
     public async Task Probe_of_a_non_tls_port_is_a_handshake_failure()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

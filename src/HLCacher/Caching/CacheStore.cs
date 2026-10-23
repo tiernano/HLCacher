@@ -189,31 +189,90 @@ public sealed class CacheStore
     /// Points the cache at a different blob store. The index is emptied, since its entries refer to blobs in the
     /// old store; returns the old store and the blobs it still holds so the caller can delete them.
     /// </summary>
-    public async Task<(IBlobStore Old, IReadOnlyList<string> Orphans)> SwitchBlobStoreAsync(IBlobStore next, CancellationToken ct = default)
+    /// <summary>
+    /// Copies every cached blob into next while the current store stays in use. Returns the copies, each with the
+    /// stored_at of the entry it was copied from, for <see cref="SwitchBlobStoreAsync"/> to keep.
+    /// </summary>
+    public async Task<IReadOnlySet<(string Blob, long StoredAt)>> CopyBlobsAsync(
+        IBlobStore next, Action<long, bool>? progress = null, CancellationToken ct = default)
+    {
+        var entries = new List<(string Blob, long Size, long StoredAt)>();
+        await using (var connection = _db.Open())
+        await using (var select = connection.CreateCommand())
+        {
+            select.CommandText = "SELECT blob, size, stored_at FROM cache_entries";
+            await using var reader = await select.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                entries.Add((reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)));
+            }
+        }
+
+        var source = _blobs;
+        var copied = new HashSet<(string, long)>();
+        foreach (var (blob, size, storedAt) in entries)
+        {
+            try
+            {
+                await using (var read = await source.OpenReadAsync(blob, size, ct))
+                await using (var writer = next.BeginWrite(blob))
+                {
+                    await read.CopyToAsync(writer.Stream, ct);
+                    await writer.CommitAsync(ct);
+                }
+
+                copied.Add((blob, storedAt));
+                progress?.Invoke(size, true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Evicted since the list was read, or unreadable: it just won't be kept.
+                progress?.Invoke(size, false);
+            }
+        }
+
+        return copied;
+    }
+
+    /// <summary>
+    /// Switches to another blob store. Entries are dropped unless keep holds a copy of their blob made at their current
+    /// stored_at (re-filled since the copy, the copy is stale). Returns the old store and all its blobs (to delete), and
+    /// the blobs kept.
+    /// </summary>
+    public async Task<(IBlobStore Old, IReadOnlyList<string> Orphans, IReadOnlySet<string> Kept)> SwitchBlobStoreAsync(
+        IBlobStore next, IReadOnlySet<(string Blob, long StoredAt)>? keep = null, CancellationToken ct = default)
     {
         var orphans = new List<string>();
+        var kept = new HashSet<string>();
         await using var connection = _db.Open();
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using (var select = connection.CreateCommand())
         {
-            select.CommandText = "SELECT blob FROM cache_entries";
+            select.CommandText = "SELECT blob, stored_at FROM cache_entries";
             await using var reader = await select.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                orphans.Add(reader.GetString(0));
+                var blob = reader.GetString(0);
+                orphans.Add(blob);
+                if (keep?.Contains((blob, reader.GetInt64(1))) == true)
+                {
+                    kept.Add(blob);
+                }
             }
         }
 
-        await using (var delete = connection.CreateCommand())
+        foreach (var blob in orphans.Where(b => !kept.Contains(b)))
         {
-            delete.CommandText = "DELETE FROM cache_entries";
+            await using var delete = connection.CreateCommand();
+            delete.CommandText = "DELETE FROM cache_entries WHERE blob = $blob";
+            delete.With("$blob", blob);
             await delete.ExecuteNonQueryAsync(ct);
         }
 
         var old = _blobs;
         _blobs = next;
         await transaction.CommitAsync(ct);
-        return (old, orphans);
+        return (old, orphans, kept);
     }
 
     public async Task<(long Entries, long Bytes)> GetTotalsAsync(CancellationToken ct = default)

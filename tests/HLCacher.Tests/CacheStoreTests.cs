@@ -93,12 +93,36 @@ public sealed class CacheStoreTests : IDisposable
         await PutAsync("k1", [1, 2, 3], TimeSpan.FromMinutes(5));
         var next = new LocalBlobStore(Path.Combine(_root, "other"));
 
-        var (old, orphans) = await _store.SwitchBlobStoreAsync(next);
+        var (old, orphans, _) = await _store.SwitchBlobStoreAsync(next);
 
         Assert.Same(_blobs, old);
         Assert.Equal([CacheStore.BlobNameFor("k1")], orphans);
         Assert.Same(next, _store.Blobs);
         Assert.Equal((0L, 0L), await _store.GetTotalsAsync());
+    }
+
+    [Fact]
+    public async Task Migrating_keeps_entries_copied_unchanged_and_drops_the_rest()
+    {
+        await PutAsync("same", "kept"u8.ToArray(), TimeSpan.FromDays(1));
+        await PutAsync("refilled", "old"u8.ToArray(), TimeSpan.FromDays(1));
+        var next = new LocalBlobStore(Path.Combine(_root, "other"));
+        long copiedBytes = 0;
+
+        var copied = await _store.CopyBlobsAsync(next, (size, ok) => copiedBytes += ok ? size : 0);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await PutAsync("refilled", "new!"u8.ToArray(), TimeSpan.FromDays(1)); // filled again while copying: copy is stale
+        await PutAsync("added", "late"u8.ToArray(), TimeSpan.FromDays(1)); // filled after the copy started
+
+        var (_, orphans, kept) = await _store.SwitchBlobStoreAsync(next, copied);
+
+        Assert.Equal(7, copiedBytes);
+        Assert.Equal(3, orphans.Count);
+        Assert.Equal([CacheStore.BlobNameFor("same")], kept);
+        var entry = await _store.GetAsync("same");
+        Assert.Equal("kept", await File.ReadAllTextAsync(next.LocalPath(entry!.BlobName)!));
+        Assert.Null(await _store.GetAsync("refilled"));
+        Assert.Null(await _store.GetAsync("added"));
     }
 
     [Fact]

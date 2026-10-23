@@ -106,12 +106,21 @@ public sealed class CertificateProbe : BackgroundService
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Timeout);
-
-        using var tcp = new TcpClient { NoDelay = true };
-        await tcp.ConnectAsync(host, port, timeout.Token);
-        await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
-        return await HandshakeAsync(ssl, serverName, [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11], timeout.Token);
+        try
+        {
+            using var tcp = new TcpClient { NoDelay = true };
+            await tcp.ConnectAsync(host, port, timeout.Token);
+            await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+            return await HandshakeAsync(ssl, serverName, [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11], timeout.Token);
+        }
+        catch (Exception ex) when (ex is SocketException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // Refused, unreachable or too slow.
+            return (Failed(serverName), null);
+        }
     }
+
+    private static TlsSessionInfo Failed(string serverName) => new(serverName, null, null, null, null, HandshakeFailed, null);
 
     /// <summary>
     /// Does the client side of a TLS handshake on ssl and describes it. The certificate is accepted whatever it
@@ -149,7 +158,7 @@ public sealed class CertificateProbe : BackgroundService
         }
         catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException)
         {
-            return (new TlsSessionInfo(serverName, null, null, null, null, HandshakeFailed, null), null);
+            return (Failed(serverName), null);
         }
 
         var handshakeMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;

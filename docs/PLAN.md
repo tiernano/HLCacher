@@ -124,7 +124,7 @@ because package mirrors often send unhelpful ones.
 | GitHub | `releases/download/**` | immutable, 30 days |
 | GitHub | archives, raw by commit SHA | immutable, 365 days |
 | GitHub | archives / raw by branch or tag | revalidate after 1 hour |
-| Everything else | — | standard HTTP: honour `no-store`/`private`/`max-age`/`Expires`, heuristic of 10% of `Last-Modified` age (max 1 day), never store `Set-Cookie` or authorised requests |
+| Everything else | — | standard HTTP: honour `no-store`/`private`/`max-age`/`Expires`, heuristic of 10% of `Last-Modified` age (max 1 day), never store `Set-Cookie`, `Vary` (other than `Accept-Encoding`) or authorised requests |
 
 Only `200` responses are stored. A per-object size cap (default 20 GB)
 prevents runaway entries.

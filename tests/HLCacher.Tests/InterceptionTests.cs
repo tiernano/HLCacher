@@ -92,6 +92,13 @@ public sealed class InterceptionTests : IDisposable
         Assert.Null(device.Mode);
         Assert.Equal(TlsMode.All, device.EffectiveMode);
         Assert.Equal("172.17.0.1", device.LastIp);
+
+        // An IP rule applies to a named device's connections, so the list shows it too.
+        await store.SetDefaultModeAsync(TlsMode.Off);
+        await store.AddRuleAsync("172.17.0.0/16", null, TlsMode.Allowlist);
+        device = Assert.Single(await store.ListDevicesAsync());
+        Assert.Equal(TlsMode.Allowlist, device.EffectiveMode);
+        Assert.Equal(store.Resolve("laptop", 3128, "172.17.0.1").ModeSource, device.ModeSource);
     }
 
     [Fact]
@@ -179,6 +186,21 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
+    public async Task Peek_timeout_leaves_a_partial_hello_readable_straight_away()
+    {
+        var pipe = new Pipe();
+        var hello = await CaptureClientHelloAsync();
+        await pipe.Writer.WriteAsync(hello.AsMemory(0, 20)); // and the rest never comes
+
+        var observer = await TlsInterceptor.PeekClientHelloAsync(pipe.Reader, CancellationToken.None);
+
+        Assert.Null(observer.ClientHello);
+        var result = await pipe.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(20, result.Buffer.Length);
+        pipe.Reader.AdvanceTo(result.Buffer.End);
+    }
+
+    [Fact]
     public void Apple_profile_holds_the_ca_and_is_stable_for_the_same_ca()
     {
         using var ca = new CertificateAuthority(Options(new TlsOptions { Enabled = true }), TimeProvider.System, NullLogger<CertificateAuthority>.Instance);
@@ -194,7 +216,7 @@ public sealed class InterceptionTests : IDisposable
     }
 
     [Fact]
-    public void Ca_is_created_once_with_a_private_key_file_and_signs_leaves()
+    public async Task Ca_is_created_once_with_a_private_key_file_and_signs_leaves()
     {
         var options = Options(new TlsOptions { Enabled = true });
         using var ca = new CertificateAuthority(options, TimeProvider.System, NullLogger<CertificateAuthority>.Instance);
@@ -225,6 +247,10 @@ public sealed class InterceptionTests : IDisposable
         Assert.True(chain.Build(leaf), string.Join(", ", chain.ChainStatus.Select(s => s.StatusInformation)));
 
         Assert.Same(ca.GetLeaf("mirror.example"), ca.GetLeaf("mirror.example"));
+
+        // A browser's parallel first connections share one leaf instead of minting one each.
+        var parallel = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => ca.GetLeaf("parallel.example"))));
+        Assert.All(parallel, leaf => Assert.Same(parallel[0], leaf));
         Assert.True(ca.GetLeaf("10.0.0.5").TargetCertificate.MatchesHostname("10.0.0.5"));
     }
 
