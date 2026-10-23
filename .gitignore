@@ -5,3 +5,5 @@ data/
 .vs/
 .idea/
 TestResults/
+docker-compose.yml
+.serena/
