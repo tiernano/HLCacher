@@ -11,6 +11,15 @@ HTTP traffic, logs every request, and shows it all on a dashboard.
 
 See [docs/PLAN.md](docs/PLAN.md) for the architecture and roadmap.
 
+> [!WARNING]
+> HLCacher is for a trusted home network only. The dashboard and API have no
+> login, and port 3128 is an open proxy for anyone who can reach it. Never
+> publish ports 3128, 8080 or any TLS profile port to the internet.
+
+HLCacher was written mostly by [Claude](https://claude.com/claude-code)
+(Anthropic's AI coding assistant) and reviewed by me, Tiernan. Issues and pull
+requests are welcome; it's a homelab project, so replies may be slow.
+
 ## Run it
 
 ```sh
@@ -24,9 +33,8 @@ Cache blobs and the SQLite database live in the `/data` volume. Open
 Or skip the build: every push to `main` publishes
 `ghcr.io/tiernano/hlcacher:latest` (and `:sha-<commit>`) for amd64 and arm64.
 In `docker-compose.yml`, replace `build: .` with
-`image: ghcr.io/tiernano/hlcacher:latest`. While the repository is private the
-image is too, so `docker login ghcr.io` first with a token that has
-`read:packages`.
+`image: ghcr.io/tiernano/hlcacher:latest`. The image is public; no login is
+needed to pull it.
 
 Settings (environment variables, defaults in brackets):
 
@@ -270,3 +278,7 @@ HLCacher__DataPath=./data HLCacher__ProxyPort=13128 HLCacher__WebPort=18080 dotn
 
 Run from `src/HLCacher` (or use `dotnet run --project`) so the dashboard's
 `wwwroot` is found.
+
+## License
+
+[MIT](LICENSE). Use it, change it, ship it; keep the copyright notice.
