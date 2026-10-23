@@ -72,11 +72,37 @@ function storageChanged(next) {
     || a.forcePathStyle !== b.forcePathStyle || a.secretKey !== "";
 }
 
+const moving = () => loaded && loaded.usage.entries > 0 && storageChanged(collect()) && $("migrate").checked;
+
 function refresh() {
   $("s3-fields").hidden = backend() !== "s3";
   const next = collect();
   $("object-warn").hidden = !(next.maxObjectSizeMb > next.maxCacheSizeMb);
-  $("storage-warn").hidden = !(loaded && loaded.usage.entries > 0 && storageChanged(next));
+  $("storage-change").hidden = !(loaded && loaded.usage.entries > 0 && storageChanged(next));
+  $("storage-warn").hidden = $("migrate").checked;
+  if (loaded) $("migrate-size").textContent = `${loaded.usage.entries.toLocaleString()} files, ${fmtBytes(loaded.usage.bytes)}`;
+}
+
+function showMigration(m) {
+  $("migration").hidden = !m;
+  if (!m) return;
+  const failed = m.failed ? `, ${m.failed.toLocaleString()} skipped` : "";
+  $("migration").textContent = m.running
+    ? `Moving the cache to ${m.target}: ${m.copied.toLocaleString()} of ${m.total.toLocaleString()} files (${fmtBytes(m.bytes)})${failed}…`
+    : m.error
+      ? `Moving the cache to ${m.target} failed, still using the old storage: ${m.error}`
+      : `Moved ${m.copied.toLocaleString()} files (${fmtBytes(m.bytes)}) to ${m.target}${failed}.`;
+}
+
+// Only the progress line updates while a move runs, so edits in the form aren't overwritten.
+async function pollMigration() {
+  const data = await api("GET", "/api/settings");
+  if (data.migration?.running) {
+    showMigration(data.migration);
+    setTimeout(() => pollMigration().catch((err) => showError(err.message)), 2000);
+  } else {
+    render(data);
+  }
 }
 
 function render(data) {
@@ -108,11 +134,14 @@ function render(data) {
   $("override-help").hidden = !data.isCustomized;
   $("reset").hidden = !data.isCustomized;
   $("test-result").textContent = "";
+  showMigration(data.migration);
   refresh();
 }
 
 async function load() {
-  render(await api("GET", "/api/settings"));
+  const data = await api("GET", "/api/settings");
+  render(data);
+  if (data.migration?.running) setTimeout(() => pollMigration().catch((err) => showError(err.message)), 2000);
 }
 
 $("settings").addEventListener("input", refresh);
@@ -122,6 +151,23 @@ $("settings").addEventListener("submit", async (e) => {
   e.preventDefault();
   showError();
   const next = collect();
+  if (moving()) {
+    if (!confirm(`Copy ${fmtBytes(loaded.usage.bytes)} of cached files to the new storage, then switch to it?`)) return;
+    $("save").disabled = true;
+    $("status").textContent = "Checking the storage…";
+    try {
+      render(await api("POST", "/api/settings/migrate", next));
+      $("status").textContent = "";
+      setTimeout(() => pollMigration().catch((err) => showError(err.message)), 2000);
+    } catch (err) {
+      $("status").textContent = "";
+      showError(err.message);
+    } finally {
+      $("save").disabled = false;
+    }
+    return;
+  }
+
   if (loaded.usage.entries > 0 && storageChanged(next)
       && !confirm(`Changing storage empties the cache (${fmtBytes(loaded.usage.bytes)}). Continue?`)) {
     return;

@@ -98,7 +98,7 @@ public sealed class CacheSettingsTests : IDisposable
     {
         var store = new CacheSettingsStore(_db, Options.Create(_options));
         var cache = new CacheStore(_db, new LocalBlobStore(_options.CachePath), TimeProvider.System);
-        var service = new CacheSettingsService(store, cache, new EvictionTrigger(), Options.Create(_options),
+        var service = new CacheSettingsService(store, cache, new EvictionTrigger(), Options.Create(_options), TimeProvider.System,
             NullLogger<CacheSettingsService>.Instance);
 
         var error = await service.UpdateAsync(store.Current with { Backend = "s3" });
@@ -114,7 +114,7 @@ public sealed class CacheSettingsTests : IDisposable
         var store = new CacheSettingsStore(_db, Options.Create(_options));
         var blobs = new LocalBlobStore(_options.CachePath);
         var cache = new CacheStore(_db, blobs, TimeProvider.System);
-        var service = new CacheSettingsService(store, cache, new EvictionTrigger(), Options.Create(_options),
+        var service = new CacheSettingsService(store, cache, new EvictionTrigger(), Options.Create(_options), TimeProvider.System,
             NullLogger<CacheSettingsService>.Instance);
 
         Assert.Null(await service.UpdateAsync(store.Current with { MaxCacheSizeMb = 42 }));
@@ -128,7 +128,7 @@ public sealed class CacheSettingsTests : IDisposable
     {
         var store = new CacheSettingsStore(_db, Options.Create(_options));
         var service = new CacheSettingsService(store, new CacheStore(_db, new LocalBlobStore(_options.CachePath), TimeProvider.System),
-            new EvictionTrigger(), Options.Create(_options), NullLogger<CacheSettingsService>.Instance);
+            new EvictionTrigger(), Options.Create(_options), TimeProvider.System, NullLogger<CacheSettingsService>.Instance);
 
         var filled = service.WithCurrentSecret(store.Current with { S3 = new S3Settings { SecretKey = "" } });
         Assert.Equal(store.Current.S3.SecretKey, filled.S3.SecretKey);
