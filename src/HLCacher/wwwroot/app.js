@@ -1,6 +1,7 @@
 "use strict";
 
 let hours = 24;
+let search = "";
 const REFRESH_MS = 10000;
 
 const $ = (id) => document.getElementById(id);
@@ -116,6 +117,32 @@ function groupRows(rows, withSplit) {
   });
 }
 
+const recentUrl = () => `/api/requests?limit=50${search ? `&search=${encodeURIComponent(search)}` : ""}`;
+
+function renderRecent(recent) {
+  fillTable("recent", recent.map((r) =>
+    `<tr class="clickable" data-id="${r.id}"><td>${new Date(r.timestamp).toLocaleTimeString()}</td><td>${esc(r.source)}</td><td>${esc(r.clientIp)}</td>
+     <td>${esc(r.method)}</td><td class="wide" title="${esc(r.url)}">${esc(r.url)}</td><td class="num">${r.status}</td>
+     <td><span class="badge ${esc(r.cacheResult)}">${esc(r.cacheResult)}</span></td>
+     <td>${r.tls ? esc(r.tls.version || "TLS") : ""}</td>
+     <td class="num">${fmtBytes(r.bytesFromCache + r.bytesFromUpstream)}</td><td class="num">${fmtNum(r.durationMs)}</td></tr>`));
+  if (search && !recent.length) {
+    $("recent").querySelector("tbody").innerHTML =
+      `<tr><td colspan="10" style="color:var(--text-muted)">No requests match “${esc(search)}”</td></tr>`;
+  }
+  $("recent-note").textContent = search
+    ? `${recent.length === 50 ? "Latest 50" : fmtNum(recent.length)} matching · click a row for details`
+    : "Click a row for details";
+}
+
+async function refreshRecent() {
+  try {
+    renderRecent(await get(recentUrl()));
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 async function refresh() {
   const q = `hours=${hours}`;
   try {
@@ -126,7 +153,7 @@ async function refresh() {
       get(`/api/stats/hosts?${q}&limit=10`),
       get(`/api/stats/clients?${q}&limit=10`),
       get(`/api/cache/entries?order=size&limit=10`),
-      get(`/api/requests?limit=50`),
+      get(recentUrl()),
       get(`/api/stats/tls?${q}`),
     ]);
     renderSummary(summary);
@@ -136,12 +163,7 @@ async function refresh() {
     fillTable("clients", groupRows(clients, false));
     fillTable("entries", entries.map((e) =>
       `<tr><td class="wide" title="${esc(e.url)}">${esc(e.url)}</td><td class="num">${fmtBytes(e.size)}</td><td class="num">${fmtNum(e.hits)}</td></tr>`));
-    fillTable("recent", recent.map((r) =>
-      `<tr class="clickable" data-id="${r.id}"><td>${new Date(r.timestamp).toLocaleTimeString()}</td><td>${esc(r.source)}</td><td>${esc(r.clientIp)}</td>
-       <td>${esc(r.method)}</td><td class="wide" title="${esc(r.url)}">${esc(r.url)}</td><td class="num">${r.status}</td>
-       <td><span class="badge ${esc(r.cacheResult)}">${esc(r.cacheResult)}</span></td>
-       <td>${r.tls ? esc(r.tls.version || "TLS") : ""}</td>
-       <td class="num">${fmtBytes(r.bytesFromCache + r.bytesFromUpstream)}</td><td class="num">${fmtNum(r.durationMs)}</td></tr>`));
+    renderRecent(recent);
     const tlsTotal = tls.versions.reduce((n, v) => n + v.requests, 0);
     fillTable("tls-versions", tls.versions.map((v) =>
       `<tr><td class="wide">${esc(v.name)}</td><td class="num">${fmtNum(v.requests)}</td><td class="num">${pct(v.requests, tlsTotal)}</td></tr>`));
@@ -158,6 +180,21 @@ document.querySelectorAll(".range button").forEach((btn) => {
     hours = Number(btn.dataset.hours);
     refresh();
   });
+});
+
+let searchTimer;
+$("search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    search = $("search").value.trim();
+    refreshRecent();
+  }, 250);
+});
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  clearTimeout(searchTimer);
+  search = $("search").value.trim();
+  refreshRecent();
 });
 
 async function showDetails(id) {

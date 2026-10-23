@@ -69,7 +69,13 @@
     </div>
 
     <section class="card">
-      <div class="card-head"><h2>Recent requests</h2><span class="muted">Click a row for details</span></div>
+      <div class="card-head">
+        <h2>Recent requests</h2>
+        <form class="search" id="search-form" role="search">
+          <input type="search" id="search" placeholder="Filter by URL or host" aria-label="Filter recent requests by URL or host" autocomplete="off">
+        </form>
+        <span class="muted" id="recent-note">Click a row for details</span>
+      </div>
       <div class="scroll">
         <table id="recent"><thead><tr><th>Time</th><th>Source</th><th>Client</th><th>Method</th><th>URL</th><th class="num">Status</th><th>Cache</th><th>TLS</th><th class="num">Bytes</th><th class="num">ms</th></tr></thead><tbody></tbody></table>
       </div>
