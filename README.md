@@ -42,7 +42,7 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__AllowLoopbackTargets` [false] | Allow proxying to `localhost`/`127.0.0.1` (only useful for local testing) |
 | `HLCacher__Registry__Username` / `__Password` | Docker Hub login, raises pull limits |
 | `HLCacher__GitHub__Token` | GitHub token, raises rate limits |
-| `HLCacher__Apt__Upstreams__ubuntu` (or `__debian`, `__ubuntu-ports`) | Preferred apt mirror, e.g. `http://ie.archive.ubuntu.com/ubuntu`; see [apt](#point-clients-at-it) |
+| `HLCacher__Apt__Upstreams__ubuntu` (or `__debian`, `__ubuntu-ports`, `__proxmox`) | Preferred apt mirror, e.g. `http://ie.archive.ubuntu.com/ubuntu`; see [apt](#point-clients-at-it) |
 | `HLCacher__Apt__Mirrors__ubuntu__0` | Extra (non-official) mirrors of an archive, as base URLs |
 | `Logging__LogLevel__HLCacher` [Information] | `Debug` logs every request and each HTTPS decision (intercept or tunnel, and why); see [Logs](#logs) |
 
@@ -138,7 +138,10 @@ Machines don't need to agree on a mirror. A package or `by-hash` index
 fetched from any official Ubuntu or Debian mirror (`archive.ubuntu.com`,
 `gb.archive.ubuntu.com`, `security.ubuntu.com`, `deb.debian.org`,
 `ftp.uk.debian.org`, ...) is cached once and served to every machine,
-whichever mirror it names. Add other mirrors with
+whichever mirror it names. Proxmox (`download.proxmox.com/debian/...`: PVE,
+PBS, Ceph) is its own archive, `proxmox`; its mirrors are given as the base
+that matches `http://download.proxmox.com/debian`, e.g.
+`HLCacher__Apt__Mirrors__proxmox__0=http://mirror.example/proxmox/debian`. Add other mirrors with
 `HLCacher__Apt__Mirrors__ubuntu__0=http://mirror.example/pub/ubuntu`. To fetch
 from one fast mirror whatever the clients say, set
 `HLCacher__Apt__Upstreams__ubuntu=http://ie.archive.ubuntu.com/ubuntu`: the
@@ -179,7 +182,16 @@ netsh winhttp set proxy hlcacher:3128
 }
 ```
 
-Or pull directly: `docker pull hlcacher:8080/library/alpine:3.20`.
+`registry-mirrors` only ever applies to Docker Hub. For other registries
+(`ghcr.io`, `quay.io`, ...) put the registry first:
+
+```
+docker pull hlcacher:8080/library/alpine:3.20            # Docker Hub
+docker pull hlcacher:8080/ghcr.io/home-assistant/home-assistant:stable
+```
+
+Public images only: HLCacher signs in to Docker Hub (with
+`HLCacher__Registry__Username`) but not to other registries.
 
 **containerd / k3s** (`/etc/containerd/certs.d/<registry>/hosts.toml`); HLCacher
 picks the upstream from the `ns` parameter containerd adds, so the same
