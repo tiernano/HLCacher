@@ -68,6 +68,19 @@ out in `docker-compose.yml.example`) to also get:
 
 Debug is chatty; switch it back off once you've found what you were after.
 
+### Monitoring
+
+- `GET :8080/healthz` returns `200 {"status":"ok"}` when the database answers
+  and, with S3 storage, the bucket does too (a read-only HEAD, 5 second
+  timeout). Otherwise it returns `503` with the error. The image has no shell or
+  curl, so do the check from outside (Uptime Kuma, a load balancer) rather than
+  with a Docker `HEALTHCHECK`.
+- `GET :8080/metrics` serves Prometheus text format:
+  `hlcacher_requests_total{source,result}` and
+  `hlcacher_served_bytes_total{from="cache"|"upstream"}` (counters since
+  startup), plus the gauges `hlcacher_cache_entries`, `hlcacher_cache_bytes` and
+  `hlcacher_cache_limit_bytes`.
+
 The cache size, max file size and storage backend can also be changed at
 runtime on the dashboard's **Settings** page. Saved settings are kept in the
 database and override the variables above until you press "Reset to config
