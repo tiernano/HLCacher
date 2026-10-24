@@ -100,9 +100,17 @@ public sealed class CacheSettingsService
         _logger.LogInformation("Moving the cache to {Store}", store.Description);
         try
         {
-            var copied = await _cache.CopyBlobsAsync(store, (size, ok) => _migration = ok
-                ? _migration! with { Copied = _migration.Copied + 1, Bytes = _migration.Bytes + size }
-                : _migration! with { Failed = _migration.Failed + 1 });
+            var copied = await _cache.CopyBlobsAsync(store, (url, size, error) =>
+            {
+                if (error is null)
+                {
+                    _migration = _migration! with { Copied = _migration.Copied + 1, Bytes = _migration.Bytes + size };
+                    return;
+                }
+
+                _logger.LogWarning("Not moving {Url} ({Size} bytes) to {Store}: {Message}", url, size, store.Description, error.Message);
+                _migration = _migration! with { Failed = _migration.Failed + 1 };
+            });
 
             await _gate.WaitAsync();
             try

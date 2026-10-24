@@ -186,31 +186,28 @@ public sealed class CacheStore
     }
 
     /// <summary>
-    /// Points the cache at a different blob store. The index is emptied, since its entries refer to blobs in the
-    /// old store; returns the old store and the blobs it still holds so the caller can delete them.
-    /// </summary>
-    /// <summary>
     /// Copies every cached blob into next while the current store stays in use. Returns the copies, each with the
-    /// stored_at of the entry it was copied from, for <see cref="SwitchBlobStoreAsync"/> to keep.
+    /// stored_at of the entry it was copied from, for <see cref="SwitchBlobStoreAsync"/> to keep. progress gets each
+    /// blob's URL and size, and the error when it wasn't copied.
     /// </summary>
     public async Task<IReadOnlySet<(string Blob, long StoredAt)>> CopyBlobsAsync(
-        IBlobStore next, Action<long, bool>? progress = null, CancellationToken ct = default)
+        IBlobStore next, Action<string, long, Exception?>? progress = null, CancellationToken ct = default)
     {
-        var entries = new List<(string Blob, long Size, long StoredAt)>();
+        var entries = new List<(string Blob, string Url, long Size, long StoredAt)>();
         await using (var connection = _db.Open())
         await using (var select = connection.CreateCommand())
         {
-            select.CommandText = "SELECT blob, size, stored_at FROM cache_entries";
+            select.CommandText = "SELECT blob, url, size, stored_at FROM cache_entries";
             await using var reader = await select.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                entries.Add((reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)));
+                entries.Add((reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3)));
             }
         }
 
         var source = _blobs;
         var copied = new HashSet<(string, long)>();
-        foreach (var (blob, size, storedAt) in entries)
+        foreach (var (blob, url, size, storedAt) in entries)
         {
             try
             {
@@ -222,12 +219,12 @@ public sealed class CacheStore
                 }
 
                 copied.Add((blob, storedAt));
-                progress?.Invoke(size, true);
+                progress?.Invoke(url, size, null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Evicted since the list was read, or unreadable: it just won't be kept.
-                progress?.Invoke(size, false);
+                // Evicted since the list was read, unreadable, or the new store refused it: it just won't be kept.
+                progress?.Invoke(url, size, ex);
             }
         }
 
