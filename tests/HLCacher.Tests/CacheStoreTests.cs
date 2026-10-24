@@ -109,7 +109,7 @@ public sealed class CacheStoreTests : IDisposable
         var next = new LocalBlobStore(Path.Combine(_root, "other"));
         long copiedBytes = 0;
 
-        var copied = await _store.CopyBlobsAsync(next, (size, ok) => copiedBytes += ok ? size : 0);
+        var copied = await _store.CopyBlobsAsync(next, (_, size, error) => copiedBytes += error is null ? size : 0);
         _time.Advance(TimeSpan.FromMinutes(1));
         await PutAsync("refilled", "new!"u8.ToArray(), TimeSpan.FromDays(1)); // filled again while copying: copy is stale
         await PutAsync("added", "late"u8.ToArray(), TimeSpan.FromDays(1)); // filled after the copy started
