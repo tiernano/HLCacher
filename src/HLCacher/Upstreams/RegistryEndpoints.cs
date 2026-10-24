@@ -10,6 +10,7 @@ namespace HLCacher.Upstreams;
 /// <summary>
 /// Pull-through registry mirror implementing the read side of the OCI distribution API.
 /// Docker uses it via <c>registry-mirrors</c>; containerd adds <c>?ns=&lt;registry&gt;</c>, which selects the upstream.
+/// Plain Docker can reach other registries by naming them first: <c>docker pull hlcacher:8080/ghcr.io/owner/image</c>.
 /// </summary>
 public static partial class RegistryEndpoints
 {
@@ -33,13 +34,27 @@ public static partial class RegistryEndpoints
         return match.Success;
     }
 
-    /// <summary>Maps a registry name as clients write it to the host serving its API.</summary>
-    public static string ResolveUpstream(string? ns, string defaultUpstream) => ns switch
+    /// <summary>
+    /// The registry serving a request and the repository on it. containerd's ns wins; otherwise a first path segment
+    /// with a dot is a registry host ("ghcr.io/owner/image"). Docker Hub namespaces can't contain dots, so no Hub
+    /// repository is mistaken for one.
+    /// </summary>
+    public static (string Upstream, string Repository) ResolveUpstream(string? ns, string repository, string defaultUpstream)
     {
-        null or "" => defaultUpstream,
-        "docker.io" or "index.docker.io" => "registry-1.docker.io",
-        _ => ns,
-    };
+        if (string.IsNullOrEmpty(ns) && repository.IndexOf('/') is var slash and > 0 && repository[..slash].Contains('.'))
+        {
+            ns = repository[..slash];
+            repository = repository[(slash + 1)..];
+        }
+
+        var upstream = ns switch
+        {
+            null or "" => defaultUpstream,
+            "docker.io" or "index.docker.io" => "registry-1.docker.io",
+            _ => ns,
+        };
+        return (upstream, RegistryClient.IsDockerHub(upstream) && !repository.Contains('/') ? "library/" + repository : repository);
+    }
 
     private static async Task HandleAsync(
         HttpContext context,
@@ -55,11 +70,7 @@ public static partial class RegistryEndpoints
             return;
         }
 
-        var upstream = ResolveUpstream(context.Request.Query["ns"], options.Value.Registry.DefaultUpstream);
-        if (RegistryClient.IsDockerHub(upstream) && !repository.Contains('/'))
-        {
-            repository = "library/" + repository;
-        }
+        (var upstream, repository) = ResolveUpstream(context.Request.Query["ns"], repository, options.Value.Registry.DefaultUpstream);
 
         var url = new Uri($"https://{upstream}/v2/{repository}/{(isBlob ? "blobs" : "manifests")}/{reference}");
         var accept = context.Request.Headers.Accept.ToString();

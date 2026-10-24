@@ -37,12 +37,16 @@ public class ParsingTests
     }
 
     [Theory]
-    [InlineData(null, "registry-1.docker.io")]
-    [InlineData("docker.io", "registry-1.docker.io")]
-    [InlineData("ghcr.io", "ghcr.io")]
-    public void Registry_namespace_selects_upstream(string? ns, string expected)
+    [InlineData(null, "nginx", "registry-1.docker.io", "library/nginx")]
+    [InlineData(null, "grafana/grafana", "registry-1.docker.io", "grafana/grafana")]
+    [InlineData("docker.io", "nginx", "registry-1.docker.io", "library/nginx")]
+    [InlineData("ghcr.io", "owner/image", "ghcr.io", "owner/image")]
+    [InlineData(null, "ghcr.io/owner/image", "ghcr.io", "owner/image")]
+    [InlineData(null, "docker.io/nginx", "registry-1.docker.io", "library/nginx")]
+    [InlineData("quay.io", "ghcr.io/owner/image", "quay.io", "ghcr.io/owner/image")]
+    public void Registry_namespace_or_host_prefix_selects_upstream(string? ns, string repository, string upstream, string rest)
     {
-        Assert.Equal(expected, RegistryEndpoints.ResolveUpstream(ns, "registry-1.docker.io"));
+        Assert.Equal((upstream, rest), RegistryEndpoints.ResolveUpstream(ns, repository, "registry-1.docker.io"));
     }
 
     [Fact]

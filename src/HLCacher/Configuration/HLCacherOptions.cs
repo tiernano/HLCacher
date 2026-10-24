@@ -56,7 +56,7 @@ public sealed class HLCacherOptions
 
 public sealed class RegistryOptions
 {
-    /// <summary>Registry used for /v2/ requests without an ns parameter.</summary>
+    /// <summary>Registry used for /v2/ requests that name none (no ns parameter, no registry host prefix).</summary>
     public string DefaultUpstream { get; set; } = "registry-1.docker.io";
 
     /// <summary>Optional Docker Hub credentials, used when fetching tokens from auth.docker.io.</summary>
@@ -68,7 +68,7 @@ public sealed class RegistryOptions
 public sealed class AptOptions
 {
     /// <summary>
-    /// Preferred mirror per archive (ubuntu, ubuntu-ports, debian, debian-security), as a base URL such as
+    /// Preferred mirror per archive (ubuntu, ubuntu-ports, debian, debian-security, proxmox), as a base URL such as
     /// "http://ie.archive.ubuntu.com/ubuntu". Requests to any known mirror of that archive are fetched from it.
     /// </summary>
     public Dictionary<string, string> Upstreams { get; set; } = new(StringComparer.OrdinalIgnoreCase);

@@ -40,6 +40,15 @@ public static class AptMirrors
     public static (string Archive, string Path)? Locate(Uri uri, AptOptions options)
     {
         var path = uri.AbsolutePath;
+
+        // Proxmox has one official host, with every repository (pve, pbs, ceph-*) under /debian. That isn't Debian's
+        // archive, so it's its own: mirrors such as http://mirror.example/proxmox/debian share its cache entries.
+        if (uri.Host.Equals("download.proxmox.com", StringComparison.OrdinalIgnoreCase) &&
+            path.StartsWith("/debian/", StringComparison.Ordinal))
+        {
+            return ("proxmox", path["/debian".Length..] + uri.Query);
+        }
+
         if (IsOfficialHost(uri.Host))
         {
             var slash = path.IndexOf('/', 1);

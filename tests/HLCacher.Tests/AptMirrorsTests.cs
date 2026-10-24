@@ -39,6 +39,18 @@ public class AptMirrorsTests
     }
 
     [Fact]
+    public void Proxmox_is_its_own_archive_and_can_use_a_preferred_mirror()
+    {
+        const string deb = "/pve/pool/pve-no-subscription/p/pve-manager/pve-manager_8.4.1_amd64.deb";
+        var options = new AptOptions { Upstreams = { ["proxmox"] = "http://mirror.example/proxmox/debian" } };
+
+        Assert.Equal("apt proxmox" + deb, Map("http://download.proxmox.com/debian" + deb).SharedKey);
+        var (upstream, key) = Map("http://download.proxmox.com/debian" + deb, options);
+        Assert.Equal("http://mirror.example/proxmox/debian" + deb, upstream.ToString());
+        Assert.Equal("apt proxmox" + deb, key);
+    }
+
+    [Fact]
     public void Changing_indexes_and_other_hosts_keep_their_own_key()
     {
         Assert.Null(Map("http://gb.archive.ubuntu.com/ubuntu/dists/noble/InRelease").SharedKey);
