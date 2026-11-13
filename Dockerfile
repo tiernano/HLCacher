@@ -1,6 +1,6 @@
 # The SDK stage runs on the build machine's own platform and cross-compiles for the target (amd64 or arm64), so
 # multi-platform images don't run dotnet under emulation.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG TARGETARCH
 WORKDIR /src
 COPY src/HLCacher/HLCacher.csproj src/HLCacher/
