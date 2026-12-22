@@ -78,7 +78,7 @@ public sealed class RequestLogger : BackgroundService
     {
         // Every request passes through here, so this one line traces all of them when HLCacher logs at Debug.
         _logger.LogDebug("{Source} {Method} {Url} from {Device} -> {Status} {Result} {Bytes} bytes in {Ms} ms",
-            entry.Source, entry.Method, entry.Url, entry.Device ?? entry.ClientIp, entry.Status, entry.CacheResult,
+            entry.Source, LogSafe.Text(entry.Method), LogSafe.Text(entry.Url), LogSafe.Text(entry.Device ?? entry.ClientIp), entry.Status, entry.CacheResult,
             entry.BytesFromCache + entry.BytesFromUpstream, entry.DurationMs);
         _counts.AddOrUpdate((entry.Source, entry.CacheResult), 1, static (_, n) => n + 1);
         Interlocked.Add(ref _bytesFromCache, entry.BytesFromCache);
