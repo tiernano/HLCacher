@@ -1,0 +1,22 @@
+name: Bug report
+description: Something doesn't work as the README says
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Image tag or commit, how it runs (Docker, OrbStack, host networking...), and the client (apt, browser via PAC, Docker...).
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `docker logs hlcacher`, ideally with `Logging__LogLevel__HLCacher=Debug`. Remove any hostnames or URLs you'd rather not share.
+      render: text

@@ -1,5 +1,7 @@
 # HLCacher
 
+[![CI](https://github.com/tiernano/hlcacher/actions/workflows/ci.yml/badge.svg)](https://github.com/tiernano/hlcacher/actions/workflows/ci.yml)
+
 A caching service for the homelab. One .NET 10 container that caches apt
 packages, Windows Update content, Docker images, GitHub downloads and general
 HTTP traffic, logs every request, and shows it all on a dashboard.
@@ -14,7 +16,9 @@ See [docs/PLAN.md](docs/PLAN.md) for the architecture and roadmap.
 > [!WARNING]
 > HLCacher is for a trusted home network only. The dashboard and API have no
 > login, and port 3128 is an open proxy for anyone who can reach it. Never
-> publish ports 3128, 8080 or any TLS profile port to the internet.
+> publish ports 3128, 8080 or any TLS profile port to the internet. See
+> [SECURITY.md](SECURITY.md) for the threat model and how to report a
+> vulnerability.
 
 HLCacher was written mostly by [Claude](https://claude.com/claude-code)
 (Anthropic's AI coding assistant) and reviewed by me, Tiernan. Issues and pull
@@ -28,7 +32,9 @@ docker compose up -d --build
 ```
 
 Cache blobs and the SQLite database live in the `/data` volume. Open
-`http://<host>:8080/` for the dashboard.
+`http://<host>:8080/` for the dashboard. If you put the dashboard behind a
+reverse proxy, pass the original `Host` header through: API changes from a
+browser are refused when their `Origin` doesn't match it.
 
 Or skip the build: every push to `main` publishes
 `ghcr.io/tiernano/hlcacher:latest` (and `:sha-<commit>`) for amd64 and arm64.
@@ -302,7 +308,8 @@ HLCacher__DataPath=./data HLCacher__ProxyPort=13128 HLCacher__WebPort=18080 dotn
 ```
 
 Run from `src/HLCacher` (or use `dotnet run --project`) so the dashboard's
-`wwwroot` is found.
+`wwwroot` is found. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest: running
+the tests on macOS, the S3 tests, and the conventions PRs follow.
 
 ## License
 
