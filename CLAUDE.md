@@ -32,6 +32,7 @@ src/HLCacher/
   Analytics/          RequestLogger (background queue), dashboard queries + endpoints
   Upstreams/          Docker registry and GitHub pull-through
   Pac/                PAC generator and bypass list
+  Web/                CrossSiteGuard: refuses browser writes to /api from another origin
   Tls/                handshake observer, certificate probe, CA + leaf minting, TlsInterceptor
                       (incl. Http2Pipeline), PinningDetector, passthrough-seeds.json
   Devices/            device identification (proxy username, profile ports, IP rules), modes, Apple profile
@@ -117,6 +118,8 @@ does not.
   decrypted traffic.
 - The CA key stays in `/data/ca` (0600) and is never served.
 - No dashboard login for now (Tiernan's call). Don't add auth unless asked.
+  Cross-origin browser writes to `/api` are refused instead; keep new
+  state-changing endpoints under `/api` so the guard covers them.
 - The PAC bypass list and the TLS passthrough list are separate things.
   The proxy itself doesn't enforce the bypass list; it only shapes PAC clients.
 - Learned passthrough entries are host-wide and kept forever by default

@@ -9,6 +9,7 @@ using HLCacher.Proxy;
 using HLCacher.Storage;
 using HLCacher.Tls;
 using HLCacher.Upstreams;
+using HLCacher.Web;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Options;
 
@@ -106,6 +107,7 @@ app.MapWhen(
     context => proxyPorts.Contains(context.Connection.LocalPort),
     proxy => proxy.UseMiddleware<ForwardProxyMiddleware>());
 
+app.UseCrossSiteGuard();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
