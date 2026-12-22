@@ -1,0 +1,22 @@
+# Experimental Alpine (musl) variant of the image, published as :alpine. The default image is ./Dockerfile.
+# Same build as there, but published for linux-musl.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+ARG TARGETARCH
+WORKDIR /src
+COPY src/HLCacher/HLCacher.csproj src/HLCacher/
+RUN dotnet restore src/HLCacher/HLCacher.csproj --os linux-musl -a $TARGETARCH
+COPY src/ src/
+RUN dotnet publish src/HLCacher/HLCacher.csproj -c Release --os linux-musl -a $TARGETARCH -o /app --no-restore
+RUN mkdir /data
+
+# "-extra" adds ICU and time zone data, like the chiseled image; plain -alpine runs in invariant globalization mode.
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine-extra
+WORKDIR /app
+COPY --from=build /app .
+COPY --from=build --chown=$APP_UID /data /data
+ENV ASPNETCORE_HTTP_PORTS= \
+    HLCacher__DataPath=/data
+USER $APP_UID
+VOLUME /data
+EXPOSE 3128 8080
+ENTRYPOINT ["dotnet", "HLCacher.dll"]

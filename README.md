@@ -37,10 +37,17 @@ reverse proxy, pass the original `Host` header through: API changes from a
 browser are refused when their `Origin` doesn't match it.
 
 Or skip the build: every push to `main` publishes
-`ghcr.io/tiernano/hlcacher:latest` (and `:sha-<commit>`) for amd64 and arm64.
+`ghcr.io/tiernano/hlcacher:latest` (and `:sha-<commit>`) for amd64 and arm64,
+and a weekly rebuild (Mondays) republishes it with the latest base image fixes.
 In `docker-compose.yml`, replace `build: .` with
 `image: ghcr.io/tiernano/hlcacher:latest`. The image is public; no login is
 needed to pull it.
+
+An experimental Alpine-based image is published alongside it as `:alpine`
+(and `:alpine-sha-<commit>`), built from `Dockerfile.alpine`. It runs the same
+app as a non-root user with ICU and time zone data; unlike the default image it
+has a shell, so `docker exec -it hlcacher sh` works. `:latest` stays on
+Ubuntu chiseled.
 
 Settings (environment variables, defaults in brackets):
 

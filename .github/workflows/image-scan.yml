@@ -27,11 +27,23 @@ concurrency:
 jobs:
   grype:
     # Kept apart from the CI job that publishes to ghcr.io, so the scanner never runs next to registry credentials.
+    name: grype (${{ matrix.variant }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each image uploads under its own category so one doesn't replace the other's alerts.
+          - variant: ubuntu
+            dockerfile: Dockerfile
+            category: grype-image
+          - variant: alpine
+            dockerfile: Dockerfile.alpine
+            category: grype-image-alpine
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,10 +52,11 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           load: true
           tags: hlcacher:scan
           # Read the CI job's layer cache, never write to it.
-          cache-from: type=gha
+          cache-from: type=gha,scope=${{ matrix.variant }}
           # pull: a weekly run then scans the latest base image, not one cached from weeks ago.
           pull: true
       - name: Scan with Grype
@@ -66,9 +79,10 @@ jobs:
       - name: Summary
         env:
           REPORT: ${{ steps.json.outputs.json }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           {
-            echo "### Grype: $(jq '.matches | length' "$REPORT") findings"
+            echo "### Grype ($VARIANT): $(jq '.matches | length' "$REPORT") findings"
             echo
             echo '| Severity | Total | Fix available |'
             echo '| --- | --- | --- |'
@@ -86,4 +100,4 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
-          category: grype-image
+          category: ${{ matrix.category }}

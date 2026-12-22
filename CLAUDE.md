@@ -60,12 +60,16 @@ docker compose up -d --build   # the real thing; data in the hlcacher-data volum
   for local testing; by default loopback targets get a 502).
 - CI (`.github/workflows/ci.yml`): `test` (build + all tests, with a Garage
   bucket so the S3 tests really run) and `docker` (image build + a smoke test
-  of the running container). Keep both green. Dependabot
+  of the running container, for both `Dockerfile` (Ubuntu chiseled, `:latest`)
+  and the experimental `Dockerfile.alpine` (`:alpine`)). Keep both green. On
+  `main` it publishes on every push and again weekly (schedule, pulling fresh
+  base images) so upstream fixes land without a code change. Change the two
+  Dockerfiles together. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs for NuGet, the Dockerfile's base
   images and the workflow's actions.
 - Security scans report to the repo's Security tab:
   `codeql.yml` (C#, JS, workflows; `security-extended`, build-mode none) and
-  `image-scan.yml` (Grype on the built image, weekly too; reports only, never
+  `image-scan.yml` (Grype on both images, separate categories, weekly too; reports only, never
   fails the build). The repo is public:
   keep details of an unfixed, exploitable finding out of commits, PRs and
   issues. Third-party actions in security jobs are pinned to a commit and kept
