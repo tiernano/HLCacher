@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Rebuild and republish weekly so base image fixes (Ubuntu, Alpine, .NET) reach ghcr.io during quiet spells.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,22 +42,47 @@ jobs:
           dotnet test --configuration Release --no-build
 
   docker:
-    # Builds and smoke tests the image; on main, also publishes it for amd64 and arm64 to ghcr.io.
+    # Builds and smoke tests each image; on main (push, weekly schedule or manual run), also publishes it for
+    # amd64 and arm64 to ghcr.io. Ubuntu chiseled is the default (:latest); Alpine is experimental (:alpine).
+    name: docker (${{ matrix.variant }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: ubuntu
+            dockerfile: Dockerfile
+            tags: |
+              ghcr.io/${{ github.repository_owner }}/hlcacher:latest
+              ghcr.io/${{ github.repository_owner }}/hlcacher:sha-${{ github.sha }}
+          - variant: alpine
+            dockerfile: Dockerfile.alpine
+            tags: |
+              ghcr.io/${{ github.repository_owner }}/hlcacher:alpine
+              ghcr.io/${{ github.repository_owner }}/hlcacher:alpine-sha-${{ github.sha }}
+    env:
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
+      # The Alpine image runs apk in its target stage, so the arm64 build needs emulation.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: env.PUBLISH == 'true' && matrix.variant == 'alpine'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           load: true
           tags: hlcacher:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # pull, and no cache on the weekly run: pick up the latest base images and package fixes.
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
       - name: Smoke test the image
         run: |
           docker run -d --name hlcacher -p 3128:3128 -p 8080:8080 hlcacher:ci
@@ -67,20 +96,21 @@ jobs:
         if: failure()
         run: docker logs hlcacher
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name == 'push'
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish to ghcr.io
-        if: github.event_name == 'push'
+        if: env.PUBLISH == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/hlcacher:latest
-            ghcr.io/${{ github.repository_owner }}/hlcacher:sha-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          tags: ${{ matrix.tags }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
