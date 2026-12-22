@@ -7,7 +7,7 @@ logged and can be explored on a built-in dashboard.
 
 ## Goals
 
-- One .NET 10 (ASP.NET Core / Kestrel) process, shipped as one Docker image.
+- One .NET 11 (ASP.NET Core / Kestrel) process, shipped as one Docker image.
 - Two listening ports:
   - **Proxy port** (default `3128`): a standard forward HTTP proxy. Clients
     point `http_proxy` (apt, Windows, browsers, scripts) at it. Plain HTTP
@@ -213,8 +213,8 @@ variables with `HLCacher__` prefix):
 
 ### Container
 
-- Multi-stage `Dockerfile`: `mcr.microsoft.com/dotnet/sdk:10.0` build,
-  `mcr.microsoft.com/dotnet/aspnet:10.0` runtime, runs as the non-root `app`
+- Multi-stage `Dockerfile`: `mcr.microsoft.com/dotnet/sdk:11.0` build,
+  `mcr.microsoft.com/dotnet/aspnet:11.0` runtime, runs as the non-root `app`
   user, `VOLUME /data`, exposes `3128` and `8080`.
 - `docker-compose.yml` with the volume and both ports.
 - GitHub Actions CI: build, test, build the image.

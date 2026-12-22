@@ -5,7 +5,7 @@ Notes for Claude Code working on HLCacher. Read this first, then
 
 ## What this is
 
-A homelab caching proxy: one .NET 10 ASP.NET Core app in one Docker container.
+A homelab caching proxy: one .NET 11 ASP.NET Core app in one Docker container.
 
 - **Proxy port 3128**: forward HTTP proxy. Plain HTTP is cached; HTTPS
   (`CONNECT`) is tunnelled and logged, or decrypted and cached for devices
@@ -83,7 +83,7 @@ proxy (or the PAC file) at it. Three gotchas:
 
   ```sh
   docker run --rm -v "$PWD":/src:ro -v hlcacher-nuget:/root/.nuget/packages \
-    -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test --artifacts-path /tmp/artifacts
+    -w /src mcr.microsoft.com/dotnet/sdk:11.0 dotnet test --artifacts-path /tmp/artifacts
   ```
 
 - **OrbStack's own proxy setting must be off** (Settings → Network → Proxy).
@@ -107,9 +107,10 @@ nslookup <host>` (or `wget`), and its volume: `-v hlcacher-data:/d busybox ls -l
 
 ### In a cloud container
 
-No dotnet by default. `apt-get install -y dotnet-sdk-10.0` works (the
-dot.net install script is blocked by the egress proxy). `dockerd` has to be
-started by hand; Docker Hub pulls of `dxflrs/garage` work, `minio/minio`
+No dotnet by default, and Ubuntu's apt has no `dotnet-sdk-11.0` yet (the
+dot.net install script is blocked by the egress proxy). Start `dockerd` by
+hand and run the build and tests in `mcr.microsoft.com/dotnet/sdk:11.0`, as on
+the Mac above; Docker Hub pulls of `dxflrs/garage` work, `minio/minio`
 does not.
 
 ## Decisions to respect
