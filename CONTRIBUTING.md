@@ -5,7 +5,7 @@ spare time, so replies may be slow.
 
 ## Build and test
 
-You need the .NET 10 SDK (or just Docker).
+You need the .NET 11 SDK (or just Docker).
 
 ```sh
 dotnet build
@@ -19,7 +19,7 @@ server-side TLS 1.3. Run the tests in Docker instead:
 
 ```sh
 docker run --rm -v "$PWD":/src:ro -v hlcacher-nuget:/root/.nuget/packages \
-  -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test --artifacts-path /tmp/artifacts
+  -w /src mcr.microsoft.com/dotnet/sdk:11.0 dotnet test --artifacts-path /tmp/artifacts
 ```
 
 The S3 tests skip unless a bucket is configured; `tests/garage/run-garage.sh`

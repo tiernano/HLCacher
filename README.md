@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/tiernano/hlcacher/actions/workflows/ci.yml/badge.svg)](https://github.com/tiernano/hlcacher/actions/workflows/ci.yml)
 
-A caching service for the homelab. One .NET 10 container that caches apt
+A caching service for the homelab. One .NET 11 container that caches apt
 packages, Windows Update content, Docker images, GitHub downloads and general
 HTTP traffic, logs every request, and shows it all on a dashboard.
 
