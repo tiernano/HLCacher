@@ -63,6 +63,13 @@ docker compose up -d --build   # the real thing; data in the hlcacher-data volum
   of the running container). Keep both green. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs for NuGet, the Dockerfile's base
   images and the workflow's actions.
+- Security scans report to the repo's Security tab:
+  `codeql.yml` (C#, JS, workflows; `security-extended`, build-mode none) and
+  `image-scan.yml` (Grype on the built image, weekly too; reports only, never
+  fails the build). The repo is public:
+  keep details of an unfixed, exploitable finding out of commits, PRs and
+  issues. Third-party actions in security jobs are pinned to a commit and kept
+  away from the ghcr.io publishing credentials.
 
 ### On Tiernan's Mac
 
