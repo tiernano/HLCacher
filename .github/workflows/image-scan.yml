@@ -59,6 +59,8 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.variant }}
           # pull: a weekly run then scans the latest base image, not one cached from weeks ago.
           pull: true
+          # The weekly scan also rebuilds without the cache, so the Alpine image's apk upgrade runs again.
+          no-cache: ${{ github.event_name == 'schedule' }}
       - name: Scan with Grype
         id: scan
         # Pinned to a commit (v7.4.3, which installs Grype v0.122.1); Dependabot moves the pin.

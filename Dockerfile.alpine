@@ -11,6 +11,9 @@ RUN mkdir /data
 
 # "-extra" adds ICU and time zone data, like the chiseled image; plain -alpine runs in invariant globalization mode.
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine-extra
+# Alpine often ships package fixes (busybox, mostly) before Microsoft rebuilds its image, so take them now.
+# CI's weekly build skips the layer cache so this runs again.
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --from=build /app .
 COPY --from=build --chown=$APP_UID /data /data

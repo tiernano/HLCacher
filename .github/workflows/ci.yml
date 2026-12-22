@@ -68,6 +68,9 @@ jobs:
       PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
+      # The Alpine image runs apk in its target stage, so the arm64 build needs emulation.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: env.PUBLISH == 'true' && matrix.variant == 'alpine'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -75,8 +78,9 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           tags: hlcacher:ci
-          # pull: a scheduled rebuild picks up the latest base images instead of cached ones.
+          # pull, and no cache on the weekly run: pick up the latest base images and package fixes.
           pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha,scope=${{ matrix.variant }}
           cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
       - name: Smoke test the image
@@ -106,6 +110,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
           tags: ${{ matrix.tags }}
           cache-from: type=gha,scope=${{ matrix.variant }}
           cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
