@@ -11,6 +11,11 @@ on:
     # New CVEs turn up without any change here, so rescan weekly.
     - cron: '23 7 * * 1'
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build and scan instead (results aren't uploaded to the Security tab)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -29,8 +34,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
@@ -49,20 +56,38 @@ jobs:
           # Report only, don't fail: a new CVE in the base image shouldn't block unrelated PRs.
           fail-build: false
           severity-cutoff: high
+      - name: Scan with Grype (JSON, for the summary)
+        id: json
+        uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
+        with:
+          image: hlcacher:scan
+          output-format: json
+          fail-build: false
       - name: Summary
         env:
-          SARIF: ${{ steps.scan.outputs.sarif }}
+          REPORT: ${{ steps.json.outputs.json }}
         run: |
           {
-            echo "### Grype: $(jq '[.runs[].results[]] | length' "$SARIF") findings (error = high or critical)"
+            echo "### Grype: $(jq '.matches | length' "$REPORT") findings"
             echo
-            echo '| Level | Count |'
-            echo '| --- | --- |'
-            jq -r '[.runs[].results[].level] | group_by(.) | map("| \(.[0]) | \(length) |") | .[]' "$SARIF"
+            echo '| Severity | Total | Fix available |'
+            echo '| --- | --- | --- |'
+            jq -r '.matches | group_by(.vulnerability.severity)[]
+              | "| \(.[0].vulnerability.severity) | \(length) | \(map(select(.vulnerability.fix.state == "fixed")) | length) |"' "$REPORT"
+            echo
+            echo '| Severity | Vulnerability | Package | Installed | Fixed in | Type |'
+            echo '| --- | --- | --- | --- | --- | --- |'
+            jq -r '.matches | sort_by(.vulnerability.severity)[]
+              | "| \(.vulnerability.severity) | \(.vulnerability.id) | \(.artifact.name) | \(.artifact.version) | \(.vulnerability.fix.versions | join(", ")) | \(.artifact.type) |"' "$REPORT"
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: grype-report
+          path: ${{ steps.json.outputs.json }}
+          retention-days: 14
       - name: Upload to code scanning
         # PR tokens from forks and Dependabot can't write security events; main's results are the ones to track.
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && !inputs.ref
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
