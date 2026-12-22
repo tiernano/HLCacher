@@ -78,11 +78,11 @@ public sealed class CachingFetcher
         {
             if (ex is HttpRequestException or TaskCanceledException or IOException or TimeoutException)
             {
-                _logger.LogDebug("Upstream request to {Url} failed: {Message}", request.Url, ex.Message);
+                _logger.LogDebug("Upstream request to {Url} failed: {Message}", LogSafe.Url(request.Url), ex.Message);
             }
             else
             {
-                _logger.LogWarning(ex, "Serving {Url} failed", request.Url);
+                _logger.LogWarning(ex, "Serving {Url} failed", LogSafe.Url(request.Url));
             }
 
             if (!context.Response.HasStarted)
@@ -200,7 +200,7 @@ public sealed class CachingFetcher
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
         {
             // Upstream unreachable: a stale copy beats an error, which matters when the internet link is down.
-            _logger.LogInformation("Serving stale {Url}: {Message}", request.Url, ex.Message);
+            _logger.LogInformation("Serving stale {Url}: {Message}", LogSafe.Url(request.Url), ex.Message);
             return await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
         }
 
@@ -215,7 +215,7 @@ public sealed class CachingFetcher
 
         if ((int)response.StatusCode >= 500)
         {
-            _logger.LogInformation("Serving stale {Url}: upstream answered {Status}", request.Url, (int)response.StatusCode);
+            _logger.LogInformation("Serving stale {Url}: upstream answered {Status}", LogSafe.Url(request.Url), (int)response.StatusCode);
             return await ServeEntryAsync(context, request, entry, CacheResults.Stale, started);
         }
 
@@ -239,7 +239,7 @@ public sealed class CachingFetcher
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Evicted (or deleted) between the lookup and now.
-            _logger.LogInformation("Cached copy of {Url} can't be read, fetching it again: {Message}", request.Url, ex.Message);
+            _logger.LogInformation("Cached copy of {Url} can't be read, fetching it again: {Message}", LogSafe.Url(request.Url), ex.Message);
             return false;
         }
 
@@ -304,7 +304,7 @@ public sealed class CachingFetcher
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning("Not caching {Url}: writing to {Store} failed: {Message}", request.Url, writer.Store.Kind, ex.Message);
+                        _logger.LogWarning("Not caching {Url}: writing to {Store} failed: {Message}", LogSafe.Url(request.Url), writer.Store.Kind, ex.Message);
                         await DisposeQuietlyAsync(writer);
                         writer = null;
                     }
@@ -343,12 +343,12 @@ public sealed class CachingFetcher
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning("Not caching {Url}: saving to {Store} failed: {Message}", request.Url, writer.Store.Kind, ex.Message);
+                    _logger.LogWarning("Not caching {Url}: saving to {Store} failed: {Message}", LogSafe.Url(request.Url), writer.Store.Kind, ex.Message);
                 }
             }
             else if (!complete)
             {
-                _logger.LogWarning("Not caching {Url}: received {Received} of {Expected} bytes", request.Url, total, length);
+                _logger.LogWarning("Not caching {Url}: received {Received} of {Expected} bytes", LogSafe.Url(request.Url), total, length);
             }
         }
         finally
@@ -372,7 +372,7 @@ public sealed class CachingFetcher
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Treat an unreachable cache backend as a miss rather than failing the request.
-            _logger.LogWarning("Cache lookup for {Url} failed: {Message}", request.Url, ex.Message);
+            _logger.LogWarning("Cache lookup for {Url} failed: {Message}", LogSafe.Url(request.Url), ex.Message);
             return null;
         }
     }
@@ -385,7 +385,7 @@ public sealed class CachingFetcher
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Not caching {Url}: {Message}", request.Url, ex.Message);
+            _logger.LogWarning("Not caching {Url}: {Message}", LogSafe.Url(request.Url), ex.Message);
             return null;
         }
     }
@@ -466,7 +466,7 @@ public sealed class CachingFetcher
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Background fill of {Url} failed", request.Url);
+                    _logger.LogWarning(ex, "Background fill of {Url} failed", LogSafe.Url(request.Url));
                 }
             }
         });

@@ -1,5 +1,6 @@
 using Amazon.Runtime;
 using Amazon.S3;
+using HLCacher.Analytics;
 using HLCacher.Caching.Blobs;
 using HLCacher.Configuration;
 using Microsoft.Extensions.Options;
@@ -97,7 +98,7 @@ public sealed class CacheSettingsService
 
     private async Task RunMigrationAsync(CacheSettings next, IBlobStore store)
     {
-        _logger.LogInformation("Moving the cache to {Store}", store.Description);
+        _logger.LogInformation("Moving the cache to {Store}", LogSafe.Text(store.Description));
         try
         {
             var copied = await _cache.CopyBlobsAsync(store, (url, size, error) =>
@@ -108,7 +109,7 @@ public sealed class CacheSettingsService
                     return;
                 }
 
-                _logger.LogWarning("Not moving {Url} ({Size} bytes) to {Store}: {Message}", url, size, store.Description, error.Message);
+                _logger.LogWarning("Not moving {Url} ({Size} bytes) to {Store}: {Message}", LogSafe.Text(url), size, LogSafe.Text(store.Description), error.Message);
                 _migration = _migration! with { Failed = _migration.Failed + 1 };
             });
 
@@ -118,7 +119,7 @@ public sealed class CacheSettingsService
                 await _settings.SaveAsync(next);
                 var (old, orphans, kept) = await _cache.SwitchBlobStoreAsync(store, copied);
                 _logger.LogInformation("Cache storage moved from {Old} to {New}: {Kept} cached objects kept, {Dropped} dropped",
-                    old.Description, store.Description, kept.Count, orphans.Count - kept.Count);
+                    LogSafe.Text(old.Description), LogSafe.Text(store.Description), kept.Count, orphans.Count - kept.Count);
                 _ = Task.Run(() => DeleteOrphansAsync(old, orphans));
                 // Copies of entries that were evicted or filled again during the copy.
                 var stale = copied.Select(c => c.Blob).Where(b => !kept.Contains(b)).ToList();
@@ -134,7 +135,7 @@ public sealed class CacheSettingsService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Moving the cache to {Store} failed; still using the old storage", store.Description);
+            _logger.LogWarning(ex, "Moving the cache to {Store} failed; still using the old storage", LogSafe.Text(store.Description));
             _migration = _migration! with { Running = false, Error = ex.Message };
             store.Dispose();
         }
@@ -194,7 +195,7 @@ public sealed class CacheSettingsService
             {
                 var (old, orphans, _) = await _cache.SwitchBlobStoreAsync(store, ct: ct);
                 _logger.LogInformation("Cache storage switched from {Old} to {New}; {Count} cached objects dropped",
-                    old.Description, store.Description, orphans.Count);
+                    LogSafe.Text(old.Description), LogSafe.Text(store.Description), orphans.Count);
                 _ = Task.Run(() => DeleteOrphansAsync(old, orphans));
             }
 
@@ -248,7 +249,7 @@ public sealed class CacheSettingsService
             {
                 if (failed++ == 0)
                 {
-                    _logger.LogWarning(ex, "Could not delete {Name} from old cache storage {Store}", name, old.Description);
+                    _logger.LogWarning(ex, "Could not delete {Name} from old cache storage {Store}", name, LogSafe.Text(old.Description));
                 }
             }
         }
@@ -256,7 +257,7 @@ public sealed class CacheSettingsService
         if (failed > 0)
         {
             _logger.LogWarning("{Failed} of {Count} objects could not be deleted from old cache storage {Store}",
-                failed, names.Count, old.Description);
+                failed, names.Count, LogSafe.Text(old.Description));
         }
 
         if (dispose)

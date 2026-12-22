@@ -79,12 +79,7 @@ jobs:
             echo '| --- | --- | --- | --- | --- | --- |'
             jq -r '.matches | sort_by(.vulnerability.severity)[]
               | "| \(.vulnerability.severity) | \(.vulnerability.id) | \(.artifact.name) | \(.artifact.version) | \(.vulnerability.fix.versions | join(", ")) | \(.artifact.type) |"' "$REPORT"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: grype-report
-          path: ${{ steps.json.outputs.json }}
-          retention-days: 14
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload to code scanning
         # PR tokens from forks and Dependabot can't write security events; main's results are the ones to track.
         if: github.ref == 'refs/heads/main' && !inputs.ref
