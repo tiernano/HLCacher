@@ -37,6 +37,7 @@ src/HLCacher/
                       (incl. Http2Pipeline), PinningDetector, passthrough-seeds.json
   Devices/            device identification (proxy username, profile ports, IP rules), modes, Apple profile
   wwwroot/            dashboard pages: index, settings, bypass, devices, certificates (plain HTML/JS, no build step)
+deploy/kubernetes/    kustomize manifests (one pod, RWO volume, LoadBalancer Service); settings in hlcacher.env
 tests/HLCacher.Tests/ xunit tests; S3BlobStoreTests need a real Garage (tests/garage/run-garage.sh)
 ```
 
@@ -61,10 +62,12 @@ docker compose up -d --build   # the real thing; data in the hlcacher-data volum
 - CI (`.github/workflows/ci.yml`): `test` (build + all tests, with a Garage
   bucket so the S3 tests really run) and `docker` (image build + a smoke test
   of the running container, for both `Dockerfile` (Ubuntu chiseled, `:latest`)
-  and the experimental `Dockerfile.alpine` (`:alpine`)). Keep both green. On
+  and the experimental `Dockerfile.alpine` (`:alpine`)). A `kubernetes` job deploys `deploy/kubernetes` to a kind cluster with the
+  built image and smoke tests it. Keep them green. On
   `main` it publishes on every push and again weekly (schedule, pulling fresh
   base images) so upstream fixes land without a code change. Change the two
-  Dockerfiles together. Dependabot
+  Dockerfiles together; the Kubernetes manifests assume the image's app user
+  is uid 1654 (the .NET images' `APP_UID`) and that it runs with a read-only root. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs for NuGet, the Dockerfile's base
   images and the workflow's actions.
 - Security scans report to the repo's Security tab:

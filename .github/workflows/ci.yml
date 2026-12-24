@@ -41,6 +41,62 @@ jobs:
           test -n "$HLCACHER_TEST_S3_ENDPOINT"
           dotnet test --configuration Release --no-build
 
+  kubernetes:
+    # Deploys deploy/kubernetes to a throwaway kind cluster (kind and kubectl come with the runner) with a freshly
+    # built image, then checks the pod starts under the manifests' security settings and serves both ports.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: hlcacher:ci
+          cache-from: type=gha,scope=ubuntu
+      - name: Create a kind cluster
+        run: |
+          kind create cluster --name hlcacher --wait 120s
+          kind load docker-image hlcacher:ci --name hlcacher
+      - name: Deploy
+        run: |
+          # An overlay that swaps in the local image, the way a user would customise the manifests.
+          # Kustomize wants a relative path to the base, so the overlay lives in the checkout.
+          mkdir -p ci-overlay
+          cat > ci-overlay/kustomization.yaml <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../deploy/kubernetes
+          images:
+            - name: ghcr.io/tiernano/hlcacher
+              newName: hlcacher
+              newTag: ci
+          YAML
+          kubectl apply -k ci-overlay
+          kubectl -n hlcacher rollout status deployment/hlcacher --timeout=180s
+      - name: Smoke test the pod
+        run: |
+          kubectl -n hlcacher port-forward service/hlcacher 3128:3128 8080:8080 &
+          for _ in $(seq 30); do curl -fs -o /dev/null http://localhost:8080/ && break; sleep 1; done
+          curl -fsS http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/metrics | grep -q '^hlcacher_cache_entries '
+          curl -fsS -o /dev/null -x http://localhost:3128 http://example.com/
+          kill %1
+          # A new pod gets the same volume, so the request log survives the restart.
+          kubectl -n hlcacher rollout restart deployment/hlcacher
+          kubectl -n hlcacher rollout status deployment/hlcacher --timeout=180s
+          kubectl -n hlcacher port-forward service/hlcacher 8080:8080 &
+          for _ in $(seq 30); do curl -fs -o /dev/null http://localhost:8080/ && break; sleep 1; done
+          curl -fsS 'http://localhost:8080/api/requests?limit=50' | grep -q '"host":"example.com"'
+      - name: Cluster state
+        if: failure()
+        run: |
+          kubectl -n hlcacher get all,pvc
+          kubectl -n hlcacher describe pod
+          kubectl -n hlcacher logs deployment/hlcacher --all-containers --tail=200
+
   docker:
     # Builds and smoke tests each image; on main (push, weekly schedule or manual run), also publishes it for
     # amd64 and arm64 to ghcr.io. Ubuntu chiseled is the default (:latest); Alpine is experimental (:alpine).

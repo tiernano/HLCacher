@@ -1,0 +1,23 @@
+# LoadBalancer (MetalLB, k3s ServiceLB, Cilium, kube-vip) so LAN clients reach both ports at one address.
+# externalTrafficPolicy Local keeps the client's own IP, which the request log and per-device rules by IP use;
+# with Cluster every client shows up as a node's IP. Without a load balancer, use type NodePort and set
+# HLCacher__Pac__ProxyAddress to a node's address and the proxy's nodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hlcacher
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: hlcacher
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+    - name: web
+      port: 8080
+      targetPort: web
+    # - name: proxy-tls
+    #   port: 3129
+    #   targetPort: proxy-tls
