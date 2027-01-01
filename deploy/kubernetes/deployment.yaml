@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hlcacher
+spec:
+  # One pod only: the cache index is a SQLite file on a ReadWriteOnce volume. Recreate stops the old pod
+  # before the new one mounts the volume.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hlcacher
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hlcacher
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        # The image's app user (APP_UID in the .NET images). fsGroup makes a fresh volume writable for it;
+        # OnRootMismatch skips the recursive chown of a large cache on every start.
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      # Lets in-flight downloads finish writing to the cache before the pod is killed.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: hlcacher
+          image: ghcr.io/tiernano/hlcacher
+          ports:
+            - name: proxy
+              containerPort: 3128
+            - name: web
+              containerPort: 8080
+            # A TLS profile port (HLCacher__Tls__ProfilePorts__3129 in the ConfigMap) needs a containerPort here
+            # and a port in service.yaml with the same number: the mode comes from the port the pod sees.
+            # - name: proxy-tls
+            #   containerPort: 3129
+          envFrom:
+            - configMapRef:
+                name: hlcacher
+            - secretRef:
+                name: hlcacher-secrets
+                optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Startup and readiness use /healthz (database and, on S3, the bucket). Liveness only checks that the
+          # web port answers, so a bucket outage takes the pod out of the Service without restarting it.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: web
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: web
+            periodSeconds: 10
+            timeoutSeconds: 6
+          livenessProbe:
+            tcpSocket:
+              port: web
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hlcacher-data
+        - name: tmp
+          emptyDir: {}

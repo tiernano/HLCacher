@@ -1,0 +1,13 @@
+# Cache blobs, the SQLite database (cache index, request log, settings, devices) and, with TLS on, the CA key.
+# Use block storage (local-path, Longhorn, Ceph RBD, iSCSI): SQLite on NFS or SMB risks locking problems and
+# a corrupt database. To keep the cache itself on a NAS, use the S3 backend and keep this volume small.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hlcacher-data
+spec:
+  accessModes: [ReadWriteOnce]
+  # storageClassName: longhorn
+  resources:
+    requests:
+      storage: 60Gi

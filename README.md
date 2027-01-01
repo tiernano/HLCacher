@@ -67,6 +67,74 @@ Settings (environment variables, defaults in brackets):
 | `HLCacher__Apt__Mirrors__ubuntu__0` | Extra (non-official) mirrors of an archive, as base URLs |
 | `Logging__LogLevel__HLCacher` [Information] | `Debug` logs every request and each HTTPS decision (intercept or tunnel, and why); see [Logs](#logs) |
 
+### Run it on Kubernetes
+
+[`deploy/kubernetes`](deploy/kubernetes) has kustomize manifests for a single
+pod with a persistent volume:
+
+```sh
+kubectl apply -k deploy/kubernetes
+kubectl -n hlcacher get service hlcacher   # EXTERNAL-IP is the address for clients and the dashboard
+```
+
+That creates the `hlcacher` namespace, a 60 GiB `ReadWriteOnce` volume for
+`/data`, the Deployment (`ghcr.io/tiernano/hlcacher:latest`, non-root,
+read-only root filesystem) and a `LoadBalancer` Service with ports 3128 and
+8080. Things to know:
+
+- **One replica.** The cache index is SQLite on the volume, so the Deployment
+  uses `Recreate` and must not be scaled up.
+- **Block storage for the volume** (local-path, Longhorn, Ceph RBD), not NFS or
+  SMB: SQLite's locking isn't safe there. To keep the cache on a NAS, use the
+  [S3 backend](#storage-backends) and a small volume.
+- **Client IPs.** The Service uses `externalTrafficPolicy: Local` so HLCacher
+  sees each client's own address (for the request log and device rules by IP).
+  It needs a load balancer such as MetalLB or k3s's built-in ServiceLB. With a
+  `NodePort` Service instead, set `HLCacher__Pac__ProxyAddress` to a node's
+  address and the proxy's node port so the PAC file hands out the right one.
+- **Settings** go in [`hlcacher.env`](deploy/kubernetes/hlcacher.env)
+  (the variables in the table above); editing it and re-applying restarts the
+  pod. Secrets go in an optional Secret the pod also reads:
+
+  ```sh
+  kubectl -n hlcacher create secret generic hlcacher-secrets \
+    --from-literal=HLCacher__GitHub__Token=... \
+    --from-literal=HLCacher__Registry__Password=...
+  ```
+
+- **Dashboard behind an Ingress**: fine, as long as it passes the original
+  `Host` header (ingress-nginx and Traefik do). The proxy port is not HTTP an
+  Ingress can route, so keep it on the Service.
+- **TLS profile ports** (`HLCacher__Tls__ProfilePorts__3129`) need the same
+  port number as a `containerPort` and a Service port (commented out in the
+  manifests), because the mode comes from the port the pod sees.
+- `/healthz` drives the startup and readiness probes; the pod carries
+  `prometheus.io/*` annotations for `/metrics`.
+
+To change the volume size, storage class or Service type, keep your own
+kustomization that points at this folder and patches it, for example:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/tiernano/hlcacher//deploy/kubernetes?ref=main
+patches:
+  - target: { kind: PersistentVolumeClaim, name: hlcacher-data }
+    patch: |
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 200Gi
+      - op: add
+        path: /spec/storageClassName
+        value: longhorn
+configMapGenerator:
+  - name: hlcacher
+    behavior: merge
+    literals:
+      - HLCacher__MaxCacheSizeMb=184320   # keep it below the volume size
+```
+
 ### Logs
 
 HLCacher logs to the console, one line per entry with a UTC timestamp:

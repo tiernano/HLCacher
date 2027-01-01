@@ -1,0 +1,22 @@
+# kubectl apply -k deploy/kubernetes
+# To customise, make your own kustomization that lists this folder under `resources` and patches it
+# (storage size, storage class, Service type, settings); see README.md, "Run it on Kubernetes".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hlcacher
+labels:
+  - pairs:
+      app.kubernetes.io/name: hlcacher
+    includeSelectors: true
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+configMapGenerator:
+  - name: hlcacher
+    envs:
+      - hlcacher.env
+images:
+  - name: ghcr.io/tiernano/hlcacher
+    newTag: latest
