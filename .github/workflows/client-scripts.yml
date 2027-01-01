@@ -1,0 +1,140 @@
+name: Client scripts
+
+# Runs scripts/setup-* for real on each OS, against an HLCacher built from this checkout with TLS interception on.
+on:
+  push:
+    branches: [main]
+    paths: [scripts/**, src/HLCacher/Devices/**, src/HLCacher/Pac/**, .github/workflows/client-scripts.yml]
+  pull_request:
+    paths: [scripts/**, src/HLCacher/Devices/**, src/HLCacher/Pac/**, .github/workflows/client-scripts.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      HLCacher__DataPath: ${{ github.workspace }}/ci-data
+      HLCacher__Tls__Enabled: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Lint
+        if: runner.os == 'Linux'
+        run: shellcheck scripts/*.sh
+      - name: Start HLCacher
+        run: |
+          dotnet publish src/HLCacher/HLCacher.csproj -c Release -o ci-app
+          mkdir -p ci-data
+          cd ci-app
+          nohup dotnet HLCacher.dll >../hlcacher.log 2>&1 &
+          for _ in $(seq 60); do curl -fs http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
+          exit 1
+
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          # An earlier apt proxy, a proxy variable, and a Docker mirror and setting that have to survive.
+          echo 'Acquire::http::Proxy "http://old-proxy:3142";' | sudo tee /etc/apt/apt.conf.d/00old
+          echo 'http_proxy="http://old-proxy:3128"' | sudo tee -a /etc/environment
+          sudo mkdir -p /etc/docker
+          echo '{"registry-mirrors": ["https://mirror.gcr.io"], "max-concurrent-downloads": 4}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker run -d --name bystander alpine:3.20 sleep 600
+          before=$(docker inspect -f '{{.State.StartedAt}}' bystander)
+
+          scripts/setup-linux.sh --server 127.0.0.1 --dry-run
+          grep -q '^Acquire' /etc/apt/apt.conf.d/00old      # a dry run changes nothing
+          test ! -e /etc/apt/apt.conf.d/99hlcacher
+          # A wrong fingerprint must not get the CA trusted.
+          sudo scripts/setup-linux.sh --server 127.0.0.1 --skip apt,docker,env --ca-fingerprint 00
+          test ! -e /usr/local/share/ca-certificates/hlcacher.crt
+          sudo scripts/setup-linux.sh --server 127.0.0.1 --name ci --yes
+
+          test "$(apt-config dump Acquire::http::Proxy | grep -c 'http://ci@127.0.0.1:3128')" = 1
+          grep -q 'http_proxy="http://ci@127.0.0.1:3128"' /etc/environment
+          jq -e '."registry-mirrors" == ["http://127.0.0.1:8080", "https://mirror.gcr.io"] and ."max-concurrent-downloads" == 4' /etc/docker/daemon.json
+          test "$(docker inspect -f '{{.State.StartedAt}}' bystander)" = "$before"   # containers kept running
+          openssl verify -CApath /etc/ssl/certs ci-data/ca/ca.crt
+
+          sudo apt-get update
+          docker pull busybox:1.37
+          sleep 3
+          curl -fsS 'http://127.0.0.1:8080/api/requests?limit=500' >requests.json
+          jq -e 'any(.[]; .device == "user:ci")' requests.json
+          jq -e 'any(.[]; .url | contains("library/busybox"))' requests.json
+
+          # Again: nothing left to do. Then as a move from this server to "another" one.
+          sudo scripts/setup-linux.sh --server 127.0.0.1 --name ci --yes | tee again.txt
+          if grep -E 'wrote|replacing' again.txt; then exit 1; fi
+          sudo scripts/setup-linux.sh --server localhost --name ci --yes
+          jq -e '."registry-mirrors" == ["http://localhost:8080", "https://mirror.gcr.io"]' /etc/docker/daemon.json
+          test "$(apt-config dump Acquire::http::Proxy | grep -c 'http://ci@localhost:3128')" = 1
+
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          # No CA here: trusting a root asks for a password in a window, and the runner no longer allows turning that off.
+          mkdir -p ~/.docker
+          echo '{"registry-mirrors": ["https://mirror.gcr.io"], "experimental": false}' >~/.docker/daemon.json
+          service=$(networksetup -listallnetworkservices | sed -n 2p)
+          sudo networksetup -setwebproxy "$service" old-proxy 3128
+
+          scripts/setup-macos.sh --server 127.0.0.1 --skip ca --dry-run
+          networksetup -getwebproxy "$service" | grep -q '^Enabled: Yes'      # a dry run changes nothing
+          scripts/setup-macos.sh --server 127.0.0.1 --skip ca --yes
+
+          networksetup -getwebproxy "$service" | grep -q '^Enabled: No'
+          networksetup -getautoproxyurl "$service" | grep -q 'http://127.0.0.1:8080/proxy.pac'
+          jq -e '."registry-mirrors" == ["http://127.0.0.1:8080", "https://mirror.gcr.io"] and .experimental == false' ~/.docker/daemon.json
+          scripts/setup-macos.sh --server 127.0.0.1 --skip ca --yes | tee again.txt
+          if grep -E 'wrote|now uses' again.txt; then exit 1; fi
+
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: powershell   # Windows PowerShell 5.1, which every PC has
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
+          $settings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          $daemon = "$env:USERPROFILE\.docker\daemon.json"
+          New-Item -ItemType Directory -Force (Split-Path $daemon) | Out-Null
+          [IO.File]::WriteAllText($daemon, '{"registry-mirrors": ["https://mirror.gcr.io"], "experimental": false}')
+          Set-ItemProperty $settings ProxyServer 'old-proxy:3128'
+          Set-ItemProperty $settings ProxyEnable 1 -Type DWord
+
+          .\scripts\setup-windows.ps1 -Server 127.0.0.1 -DryRun
+          Assert ((Get-ItemProperty $settings).ProxyEnable -eq 1) 'a dry run changes nothing'
+          .\scripts\setup-windows.ps1 -Server 127.0.0.1 -Yes
+
+          $now = Get-ItemProperty $settings
+          Assert ($now.ProxyEnable -eq 0 -and $now.AutoConfigURL -eq 'http://127.0.0.1:8080/proxy.pac') 'system proxy'
+          Assert ((netsh winhttp show proxy | Out-String) -match '127\.0\.0\.1:3128') 'WinHTTP proxy'
+          $config = Get-Content -Raw $daemon | ConvertFrom-Json
+          Assert (($config.'registry-mirrors' -join ' ') -eq 'http://127.0.0.1:8080 https://mirror.gcr.io') 'Docker mirrors'
+          Assert ($config.experimental -eq $false) 'other Docker settings kept'
+          Assert ([IO.File]::ReadAllBytes($daemon)[0] -eq 0x7B) 'no byte order mark'
+          Assert (@(Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -like '*CN=HLCacher CA*').Count -eq 1) 'CA trusted'
+          $again = .\scripts\setup-windows.ps1 -Server 127.0.0.1 -Yes 6>&1 | Out-String
+          $again
+          Assert ($again -notmatch 'wrote|now use') 'a second run changes nothing'
+
+      - name: HLCacher log
+        if: failure()
+        run: tail -n 100 hlcacher.log
