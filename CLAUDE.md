@@ -38,6 +38,8 @@ src/HLCacher/
   Devices/            device identification (proxy username, profile ports, IP rules), modes, Apple profile
   wwwroot/            dashboard pages: index, settings, bypass, devices, certificates (plain HTML/JS, no build step)
 deploy/kubernetes/    kustomize manifests (one pod, RWO volume, LoadBalancer Service); settings in hlcacher.env
+scripts/setup-*       client setup, one script per OS; run for real by .github/workflows/client-scripts.yml.
+                      They read /healthz, /api/tls, /api/bypass and /ca.crt, so changing those can break them
 tests/HLCacher.Tests/ xunit tests; S3BlobStoreTests need a real Garage (tests/garage/run-garage.sh)
 ```
 

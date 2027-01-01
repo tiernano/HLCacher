@@ -196,6 +196,52 @@ aren't cached.
 
 Replace `hlcacher` with the host running the container.
 
+### Setup scripts
+
+One script per OS in [`scripts`](scripts) looks at what the machine has and
+points it at HLCacher. Each replaces an earlier proxy, keeps a copy of what it
+changes, and can be run again, for example to move to a new server. Start with
+a dry run, which changes nothing:
+
+```sh
+# Linux
+curl -fsSLO https://raw.githubusercontent.com/tiernano/HLCacher/main/scripts/setup-linux.sh
+bash setup-linux.sh --server hlcacher --dry-run
+sudo bash setup-linux.sh --server hlcacher
+
+# macOS (without sudo; it asks when it needs to)
+curl -fsSLO https://raw.githubusercontent.com/tiernano/HLCacher/main/scripts/setup-macos.sh
+bash setup-macos.sh --server hlcacher --dry-run
+bash setup-macos.sh --server hlcacher
+```
+
+```powershell
+# Windows, in an elevated PowerShell
+curl.exe -fsSLO https://raw.githubusercontent.com/tiernano/HLCacher/main/scripts/setup-windows.ps1
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Server hlcacher -DryRun
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Server hlcacher
+```
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Packages and updates | apt (Debian, Ubuntu, Proxmox, ...) | - | Windows Update |
+| System proxy | proxy variables, only if already set | PAC file | PAC file; proxy variables, only if already set |
+| Docker Hub mirror | Docker Engine, reloaded without stopping containers | Docker Desktop, OrbStack (you restart it) | Docker Desktop, Docker Engine (you restart it) |
+| HLCacher's CA | Debian, Red Hat, Arch, Alpine families (Alpine needs `bash`) | System keychain | Trusted Root store |
+
+- **The CA** exists only when the server has
+  [TLS interception](#decrypting-and-caching-https-opt-in) on; otherwise that
+  step is skipped. Whoever holds its key can read this machine's HTTPS, and it
+  is fetched over plain HTTP, so the script shows its fingerprint and asks.
+  Compare it with the **Devices & TLS** page, or pass `--ca-fingerprint`
+  (`-CaFingerprint`). Trusting it decrypts nothing until you also pick a TLS
+  mode for the device. Firefox, Java and Node.js can keep their own trust lists.
+- **Laptops**: the PAC file falls back to a direct connection away from home.
+  apt and Windows Update don't, so use `--skip apt` or `-Skip winhttp` there.
+- `--help` (`Get-Help .\setup-windows.ps1 -Detailed`) lists every option.
+
+The rest of this section is the same by hand.
+
 **Browsers and desktops: use the PAC file.** Set "Automatic proxy
 configuration" (macOS: Settings → Network → Details → Proxies; Windows:
 Settings → Network → Proxy → Use setup script) to
@@ -275,7 +321,8 @@ update-ca-certificates
 netsh winhttp set proxy hlcacher:3128
 ```
 
-**Docker** (`/etc/docker/daemon.json`, then restart dockerd):
+**Docker** (`/etc/docker/daemon.json`, then `systemctl reload docker`; Docker
+Desktop, checks and troubleshooting are in [docs/DOCKER.md](docs/DOCKER.md)):
 
 ```json
 {
